@@ -4,6 +4,14 @@ All notable changes to Pinpane are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Background process: `pinpane start` and `pinpane stop`. It runs inside Pinpane.app and listens
+  on a Unix socket only the current user can reach.
+- Exit code `5`: background process unreachable.
+
 ## [0.1.0] - 2026-12-23
 
 First preview release: float a live view of any window on macOS 14+.

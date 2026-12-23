@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Opaque platform window ID (CGWindowID on macOS, HWND on Windows).
 /// IDs can be reused after a window closes: check `process_id` too before acting on one.
@@ -28,7 +28,8 @@ pub struct WindowInfo {
     pub bounds: Rect,
 }
 
-#[derive(Debug)]
+/// Serializable so the background process can send it to the CLI unchanged (plan §13).
+#[derive(Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Error {
     /// Screen Recording permission is missing for the responsible process (plan §8.5).
@@ -39,6 +40,8 @@ pub enum Error {
     WindowClosed,
     /// Several windows match; one line per match.
     AmbiguousWindow(Vec<String>),
+    /// The CLI cannot reach or start the background process; the string says why.
+    DaemonUnreachable(String),
     Platform(String),
 }
 
@@ -60,6 +63,9 @@ impl fmt::Display for Error {
                 matches.len(),
                 matches.join("\n  ")
             ),
+            Error::DaemonUnreachable(why) => {
+                write!(f, "cannot reach Pinpane's background process: {why}")
+            }
             Error::Platform(msg) => write!(f, "platform error: {msg}"),
         }
     }

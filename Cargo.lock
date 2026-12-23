@@ -421,8 +421,12 @@ name = "pinpane-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "dispatch2",
  "libc",
+ "objc2",
+ "objc2-app-kit",
  "pinpane-core",
+ "serde",
  "serde_json",
 ]
 

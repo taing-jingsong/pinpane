@@ -1,7 +1,11 @@
 //! Pinpane command-line interface (plan §12).
 
 #[cfg(target_os = "macos")]
+mod daemon;
+#[cfg(target_os = "macos")]
 mod debug;
+#[cfg(target_os = "macos")]
+mod ipc;
 #[cfg(target_os = "macos")]
 mod relaunch;
 
@@ -40,6 +44,13 @@ enum Command {
     Open(OpenArgs),
     /// Check permissions and setup
     Doctor,
+    /// Start the background process (other commands start it when needed)
+    Start,
+    /// Stop the background process
+    Stop,
+    /// Internal: run as the background process, inside Pinpane.app (see daemon.rs)
+    #[command(hide = true)]
+    Daemon,
     /// Developer experiments from Phase 0 (plan §21)
     #[command(hide = true, subcommand)]
     Debug(DebugCommand),
@@ -101,6 +112,7 @@ fn exit_code(err: &Error) -> u8 {
     match err {
         Error::PermissionDenied => 3,
         Error::WindowNotFound(_) => 4,
+        Error::DaemonUnreachable(_) => 5,
         _ => 1,
     }
 }
@@ -108,8 +120,10 @@ fn exit_code(err: &Error) -> u8 {
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    // Commands that only talk to the daemon need no permissions, so they run right here.
+    let local = matches!(cli.command, Command::Start | Command::Stop);
     #[cfg(target_os = "macos")]
-    if let Some(code) = relaunch::through_app_if_needed(cli.status_file.as_deref()) {
+    if !local && let Some(code) = relaunch::through_app_if_needed(cli.status_file.as_deref()) {
         return ExitCode::from(code);
     }
 
@@ -171,6 +185,23 @@ fn run(command: Command) -> Result<(), Error> {
             macos::overlay::float(id, args.width, args.height)
         }
         Command::Doctor => doctor(),
+        Command::Start => {
+            let reply = ipc::request(ipc::Command::Ping, true)?;
+            println!("Pinpane is running (pid {}).", reply["pid"]);
+            Ok(())
+        }
+        Command::Stop => match ipc::request(ipc::Command::Stop, false) {
+            Ok(reply) => {
+                println!("Stopped Pinpane (pid {}).", reply["pid"]);
+                Ok(())
+            }
+            Err(Error::DaemonUnreachable(_)) => {
+                println!("Pinpane is not running.");
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
+        Command::Daemon => daemon::run(),
         Command::Debug(DebugCommand::Capture { id, seconds }) => {
             debug::capture(WindowId(id), seconds)
         }

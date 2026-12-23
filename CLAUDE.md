@@ -10,7 +10,8 @@ Rust CLI + macOS app that floats a live, always-on-top view of any window. Plan 
   backend under `src/macos/` (`capture.rs` ScreenCaptureKit, `overlay.rs` NSPanel, `input.rs`
   experimental input). Uses objc2 0.6 / objc2-* 0.3 bindings.
 - `crates/pinpane-cli`: the `pinpane` binary (clap). `relaunch.rs` reruns it through `Pinpane.app`;
-  `debug.rs` holds the Phase 0 spike commands (`pinpane debug capture|poke`, hidden).
+  `daemon.rs` is the background process (Unix socket, JSON lines), `ipc.rs` its protocol and
+  client; `debug.rs` holds the Phase 0 spike commands (`pinpane debug capture|poke`, hidden).
 - `scripts/bundle-macos.sh`: builds, bundles and signs `target/macos/Pinpane.app`.
 - `tests/fixtures/e5-input.html`: page that counts received input events (spike E5).
 
@@ -42,5 +43,5 @@ target/macos/Pinpane.app/Contents/MacOS/pinpane list   # same, via the CLI's sel
 ## Rules
 
 - Never send input events to the user's real windows; use throwaway fixtures.
-- Exit codes (0/1/2/3/4) are public interface: don't change them.
+- Exit codes (0/1/2/3/4/5) are public interface: don't change them.
 - No private macOS APIs outside `#[cfg(debug_assertions)]` diagnostics.

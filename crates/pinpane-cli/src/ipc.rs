@@ -1,0 +1,165 @@
+//! Protocol and client for the background process (plan §13).
+//!
+//! One connection per request: the CLI writes one JSON line, the daemon answers one JSON line and
+//! closes. Debug by hand with `echo '{"version":1,"command":"ping"}' | nc -U <socket>`.
+
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use pinpane_core::Error;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const VERSION: u32 = 1;
+/// Longest accepted request or reply line, in bytes.
+pub const MAX_LINE: u64 = 1024 * 1024;
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    /// Replies `{"pid": <daemon pid>}`.
+    Ping,
+    /// Replies, then quits the daemon.
+    Stop,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Request {
+    pub version: u32,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Response {
+    pub version: u32,
+    pub result: Result<Value, Error>,
+}
+
+/// Per-user temporary folder (`/var/folders/…/T/`), read from the system instead of `$TMPDIR`
+/// so the CLI and the app agree even if their environments differ. Only this user can open it.
+pub fn dir() -> PathBuf {
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    let n = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if n == 0 || n > buf.len() {
+        return std::env::temp_dir();
+    }
+    PathBuf::from(OsStr::from_bytes(&buf[..n - 1])) // n counts the trailing NUL
+}
+
+pub fn socket_path() -> PathBuf {
+    dir().join("pinpane.sock")
+}
+
+/// Sends `command` to the daemon and returns its reply. With `autostart`, starts the daemon
+/// first when none answers.
+pub fn request(command: Command, autostart: bool) -> Result<Value, Error> {
+    let unreachable = |e: std::io::Error| Error::DaemonUnreachable(e.to_string());
+    let mut stream = connect(autostart)?;
+    // Generous: opening a window waits for ScreenCaptureKit, which has its own 10 s timeout.
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(unreachable)?;
+    let mut line = serde_json::to_string(&Request {
+        version: VERSION,
+        command,
+    })
+    .expect("plain data serializes");
+    line.push('\n');
+    stream.write_all(line.as_bytes()).map_err(unreachable)?;
+
+    let mut reply = String::new();
+    BufReader::new((&stream).take(MAX_LINE))
+        .read_line(&mut reply)
+        .map_err(unreachable)?;
+    let reply: Response = serde_json::from_str(&reply).map_err(|e| {
+        Error::DaemonUnreachable(format!("unreadable reply ({e}); try `pinpane stop`"))
+    })?;
+    if reply.version != VERSION {
+        return Err(Error::DaemonUnreachable(format!(
+            "it speaks protocol version {}, this CLI {VERSION}; run `pinpane stop` to restart it",
+            reply.version
+        )));
+    }
+    reply.result
+}
+
+fn connect(autostart: bool) -> Result<UnixStream, Error> {
+    let path = socket_path();
+    match UnixStream::connect(&path) {
+        Ok(stream) => return Ok(stream),
+        Err(e) if !autostart => return Err(Error::DaemonUnreachable(e.to_string())),
+        Err(_) => start_daemon()?,
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        match UnixStream::connect(&path) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if Instant::now() > deadline => {
+                return Err(Error::DaemonUnreachable(format!(
+                    "it did not start within 5 s ({e}). Log: Console.app, process pinpane"
+                )));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Starts `Pinpane.app daemon` through LaunchServices, so its permissions are Pinpane's own.
+fn start_daemon() -> Result<(), Error> {
+    let bundle = crate::relaunch::bundle_path().ok_or_else(|| {
+        Error::DaemonUnreachable(
+            "this binary is not inside Pinpane.app, so it cannot start it. \
+             Run target/macos/Pinpane.app/Contents/MacOS/pinpane instead"
+                .into(),
+        )
+    })?;
+    // -n: a new instance, even if `pinpane open` already runs one. -g: stay in the background.
+    let status = std::process::Command::new("/usr/bin/open")
+        .args(["-n", "-g"])
+        .arg(&bundle)
+        .args(["--args", "daemon"])
+        .status()
+        .map_err(|e| Error::DaemonUnreachable(format!("cannot run /usr/bin/open: {e}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::DaemonUnreachable(format!(
+            "/usr/bin/open failed ({status})"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format() {
+        let req: Request = serde_json::from_str(r#"{"version":1,"command":"ping"}"#).unwrap();
+        assert_eq!((req.version, req.command), (1, Command::Ping));
+
+        let reply = Response {
+            version: VERSION,
+            result: Err(Error::WindowNotFound("app X".into())),
+        };
+        let json = serde_json::to_string(&reply).unwrap();
+        assert_eq!(
+            json,
+            r#"{"version":1,"result":{"Err":{"WindowNotFound":"app X"}}}"#
+        );
+        let back: Response = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back.result, Err(Error::WindowNotFound(w)) if w == "app X"));
+    }
+}

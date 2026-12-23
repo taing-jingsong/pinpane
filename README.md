@@ -24,11 +24,12 @@ pinpane list                    # windows on this desktop (--all: every desktop,
 pinpane open --app Safari       # float a live view; close the floating window to stop
 pinpane open --title "build log" --first
 pinpane open --window-id 12345 --width 640 --height 400
+pinpane start | stop             # background process (other commands start it when needed)
 ```
 
 The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
 
-**Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window not found.
+**Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window not found · `5` background process unreachable.
 
 ## Known limitations
 
