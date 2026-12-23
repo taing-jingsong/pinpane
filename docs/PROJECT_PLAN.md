@@ -1508,4 +1508,4 @@ Repository status as of 2026-12-23 (after the first session):
 - ✅ Started from a terminal, the CLI relaunches itself through `Pinpane.app` so permissions belong to Pinpane, and passes output and exit code back. Replaced by the daemon in Phase 3.
 - ✅ Window selection searches the current desktop first, then all desktops (for fullscreen terminals).
 - ✅ The floating window closes with a message when the source window closes (`Error::WindowClosed`).
-- ⬜ For the v0.1.0 release: license files, CHANGELOG, CI workflow, release tag.
+- ✅ v0.1.0 release files: `LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `.github/workflows/ci.yml`, tag `v0.1.0`.

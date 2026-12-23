@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to Pinpane are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-23
+
+First preview release: float a live view of any window on macOS 14+.
+
+### Added
+
+- `pinpane list [--json] [--all]`: list windows on this desktop, or on all desktops.
+- `pinpane open --window-id | --app | --title [--first] [--width --height]`: float a live,
+  always-on-top view of a window. It follows you across desktops and fullscreen apps, never
+  takes focus, keeps the source's aspect ratio, and is hidden from screenshots and screen sharing.
+  It closes by itself when the source window closes.
+- `pinpane doctor`: check macOS version and permissions.
+- Stable exit codes: `0` ok, `1` error, `2` usage error, `3` permission missing, `4` window not found.
+- `scripts/bundle-macos.sh`: build and sign `Pinpane.app` so permissions persist across rebuilds.
+
+### Known limitations
+
+- macOS only.
+- Preview only: clicks and scrolls do not reach the source app (spike E5).
+- `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
+- Command output appears when the command finishes.
+
+[0.1.0]: https://github.com/OWNER/pinpane/releases/tag/v0.1.0

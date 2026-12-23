@@ -37,4 +37,4 @@ The floating window stays on top, follows you across desktops and fullscreen app
 
 ## License
 
-MIT OR Apache-2.0
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
