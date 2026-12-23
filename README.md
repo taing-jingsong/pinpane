@@ -8,9 +8,12 @@ Pin a live view of any window on top of your desktop, like Android's floating wi
 
 ```bash
 scripts/bundle-macos.sh                       # builds and signs target/macos/Pinpane.app
-ln -sf "$PWD/target/macos/Pinpane.app/Contents/MacOS/pinpane" /usr/local/bin/pinpane
+mkdir -p ~/.local/bin                         # any folder on your PATH works
+ln -sf "$PWD/target/macos/Pinpane.app/Contents/MacOS/pinpane" ~/.local/bin/pinpane
 pinpane doctor                                # checks permissions
 ```
+
+Link the binary, don't copy it: it must stay inside `Pinpane.app`, so macOS gives the permissions to Pinpane. If `pinpane` is not found, add `~/.local/bin` to your PATH (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc`). Rebuilding with the script updates the linked app in place.
 
 The first run asks for Screen Recording permission for **Pinpane**. Signing setup and troubleshooting: [docs/development.md](docs/development.md).
 
