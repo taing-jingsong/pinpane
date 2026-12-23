@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pinpane E5 input test</title>
+<style>
+  body { font: 20px -apple-system, sans-serif; margin: 0; background: #fff; color: #111; }
+  #panel { position: fixed; top: 0; left: 0; right: 0; background: #111; color: #fff; padding: 12px 16px; font-size: 26px; }
+  #panel b { color: #7fffa0; }
+  #pad { margin-top: 140px; padding: 16px; }
+  input { font-size: 22px; width: 90%; }
+  .row { height: 120px; border-bottom: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<!-- Spike E5 fixture: shows which synthetic events reached this page (plan §11, docs/feasibility.md). -->
+<div id="panel">
+  mousedown <b id="mousedown">0</b> · click <b id="click">0</b> · keydown <b id="keydown">0</b> · wheel <b id="wheel">0</b> · scrollY <b id="scroll">0</b>
+  <div>last key: <b id="key">-</b> · last click at: <b id="at">-</b></div>
+</div>
+<div id="pad">
+  <input id="text" autofocus placeholder="Keys typed by Pinpane appear here">
+  <div id="rows"></div>
+</div>
+<script>
+  const rows = document.getElementById("rows");
+  for (let i = 1; i <= 60; i++) rows.insertAdjacentHTML("beforeend", `<div class="row">Row ${i}</div>`);
+  const bump = id => { const el = document.getElementById(id); el.textContent = +el.textContent + 1; };
+  addEventListener("mousedown", e => { bump("mousedown"); document.getElementById("at").textContent = `${e.clientX},${e.clientY}`; }, true);
+  addEventListener("click", () => bump("click"), true);
+  addEventListener("keydown", e => { bump("keydown"); document.getElementById("key").textContent = e.key; }, true);
+  addEventListener("wheel", () => bump("wheel"), { capture: true, passive: true });
+  addEventListener("scroll", () => document.getElementById("scroll").textContent = Math.round(scrollY));
+</script>
+</body>
+</html>

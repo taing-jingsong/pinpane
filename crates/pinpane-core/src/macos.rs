@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub mod capture;
+pub mod input;
 pub mod overlay;
 
 use block2::RcBlock;
@@ -30,24 +31,34 @@ pub fn screen_capture_allowed() -> bool {
 /// Lists normal, on-screen application windows, excluding our own process.
 pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
     let own_pid = std::process::id();
-    let content = shareable_content()?;
+    let content = shareable_content(true)?;
     Ok(unsafe { content.windows() }
         .iter()
         .filter_map(|w| to_info(&w, own_pid))
         .collect())
 }
 
-/// Finds a capturable window by ID, for starting a capture.
+/// Metadata for one window by ID, including windows on other Spaces.
+pub fn window_info(id: WindowId) -> Result<WindowInfo, Error> {
+    let window = find_window(id)?;
+    to_info(&window, std::process::id()).ok_or_else(|| not_found(id))
+}
+
+/// Finds a capturable window by ID, including windows on other Spaces.
 pub(crate) fn find_window(id: WindowId) -> Result<Retained<SCWindow>, Error> {
-    let content = shareable_content()?;
+    let content = shareable_content(false)?;
     unsafe { content.windows() }
         .iter()
         .find(|w| u64::from(unsafe { w.windowID() }) == id.0)
-        .ok_or_else(|| Error::Platform(format!("window {} not found or not on screen", id.0)))
+        .ok_or_else(|| not_found(id))
+}
+
+fn not_found(id: WindowId) -> Error {
+    Error::Platform(format!("window {} not found", id.0))
 }
 
 /// Snapshot of capturable windows. Blocks until ScreenCaptureKit answers (max 10 s).
-fn shareable_content() -> Result<Retained<SCShareableContent>, Error> {
+fn shareable_content(on_screen_only: bool) -> Result<Retained<SCShareableContent>, Error> {
     // shortcut: SCShareableContent is an immutable snapshot (Sendable in Swift), so moving it
     // across threads is safe; objc2 just doesn't mark it Send. Revisit if objc2 adds the impl.
     struct SendContent(Retained<SCShareableContent>);
@@ -64,7 +75,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, Error> {
 
     unsafe {
         SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(
-            true, true, &handler,
+            true, on_screen_only, &handler,
         );
     }
 

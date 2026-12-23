@@ -3,6 +3,8 @@
 //! Usage: pinpane                       list windows
 //!        pinpane capture <ID> [SECS]   capture a window, print stats each second (spike E1)
 //!        pinpane float <ID>            float a live view of a window (spikes E3 + E4)
+//!        pinpane poke <ID> click [FX FY] | click-tagged [FX FY] | scroll | key
+//!                                      post one input event to a window's app (spike E5)
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +28,14 @@ fn main() {
             std::process::exit(2);
         };
         if let Err(e) = pinpane_core::macos::overlay::float(pinpane_core::WindowId(id)) {
+            fail(e);
+        }
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    if args.first().map(String::as_str) == Some("poke") {
+        if let Err(e) = poke(&args[1..]) {
             fail(e);
         }
         return;
@@ -118,6 +128,54 @@ fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core::Er
         "average: {:.1} FPS, {:.1}% CPU (this process only; capture work in WindowServer is not counted)",
         total_frames as f64 / wall,
         total_cpu / wall * 100.0
+    );
+    Ok(())
+}
+
+/// Spike E5: post one input event to a window's app and report whether focus moved.
+#[cfg(target_os = "macos")]
+fn poke(args: &[String]) -> Result<(), pinpane_core::Error> {
+    use pinpane_core::macos::input::{self, Poke};
+    let usage = || {
+        pinpane_core::Error::Platform(
+            "usage: pinpane poke <ID> click [FX FY] | click-tagged [FX FY] | scroll | key".into(),
+        )
+    };
+    let id: u64 = args
+        .first()
+        .and_then(|a| a.parse().ok())
+        .ok_or_else(usage)?;
+    let frac = |i: usize| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(0.5);
+    let action = match args.get(1).map(String::as_str) {
+        Some("click") => Poke::Click {
+            fx: frac(2),
+            fy: frac(3),
+            tag_window: false,
+        },
+        Some("click-tagged") => Poke::Click {
+            fx: frac(2),
+            fy: frac(3),
+            tag_window: true,
+        },
+        Some("scroll") => Poke::Scroll { pixels: 300 },
+        Some("key") => Poke::KeyX,
+        _ => return Err(usage()),
+    };
+    let window = pinpane_core::macos::window_info(pinpane_core::WindowId(id))?;
+
+    let before = input::frontmost_app();
+    input::poke(&window, action)?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let after = input::frontmost_app();
+    println!(
+        "posted {action:?} to {} (pid {}); frontmost app before: {before}, after: {after}{}",
+        window.app_name,
+        window.process_id,
+        if before == after {
+            ""
+        } else {
+            "  <-- FOCUS CHANGED"
+        }
     );
     Ok(())
 }

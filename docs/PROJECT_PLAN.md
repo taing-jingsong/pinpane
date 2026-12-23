@@ -99,8 +99,8 @@ Study these before building, so the project does not repeat them:
 | F09 | Opacity control | P1 |
 | F10 | Click-through mode | P1 |
 | F11 | Window content cropping | P1 |
-| F12 | Mouse interaction | P1 |
-| F13 | Keyboard interaction | P1 |
+| F12 | Mouse interaction **[R2: P2 after spike E5 — background mouse events are ignored; use Strategy B/D]** | P2 |
+| F13 | Keyboard interaction **[R2: experimental — spike E5 shows keys arrive, into the app's own focused field]** | P1 |
 | F14 | Minimize to floating bubble | P2 |
 | F15 | Screen-edge snapping | P2 |
 | F16 | Multiple floating windows | P2 |
@@ -1498,6 +1498,6 @@ Repository status as of 2026-12-23 (after the first session):
 5. ~~Wrap the binary in a minimal `.app` bundle (Info.plist + codesign script in `scripts/`)~~ Done: `scripts/bundle-macos.sh`. Spike E6 passed (see `docs/feasibility.md`).
 6. ~~Spike E1: capture one window, print the FPS and frame size to stdout.~~ Done: 29.3 FPS, 1.8% CPU (see `docs/feasibility.md`).
 7. ~~Spike E3 + E4: show the frames in an `NSPanel` through a CALayer.~~ Done: `pinpane float <ID>`; all visual checks passed. **Phase 0 exit criteria met.**
-8. Spike E5: input forwarding experiment. Write the results to `docs/feasibility.md`.
+8. ~~Spike E5: input forwarding experiment.~~ Done: mouse ❌, keyboard ✅ (see `docs/feasibility.md`). F12 → P2 (Strategy B/D), F13 stays P1 experimental.
 9. Write `geometry.rs` with aspect-fit, crop and coordinate mapping, plus property tests. This is pure Rust, a good place to practice, and needs no OS.
 10. Phase 0 review: update this plan's priorities using the spike results.

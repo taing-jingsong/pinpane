@@ -21,10 +21,7 @@ const INITIAL_WIDTH: f64 = 480.0;
 pub fn float(id: WindowId) -> Result<(), Error> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| Error::Platform("float must run on the main thread".into()))?;
-    let source = super::list_windows()?
-        .into_iter()
-        .find(|w| w.id == id)
-        .ok_or_else(|| Error::Platform(format!("window {} not found or not on screen", id.0)))?;
+    let source = super::window_info(id)?;
 
     let app = NSApplication::sharedApplication(mtm);
     // Accessory: no Dock icon or menu bar, and Pinpane never becomes the active app by itself.

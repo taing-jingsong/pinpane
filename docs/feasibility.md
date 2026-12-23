@@ -8,7 +8,7 @@ Results of the spikes in plan §21. Record the macOS version, the machine, and w
 | E2 | Minimized / other Space / fullscreen source | Not started | |
 | E3 | IOSurface → CALayer display | ✅ **Pass** | See below |
 | E4 | NSPanel on top across Spaces, no focus steal | ✅ **Pass** | See below |
-| E5 | Input forwarding | Not started | |
+| E5 | Input forwarding | ❌ **Fail for mouse**, ✅ keys work | See below |
 | E6 | Signed `.app` keeps permission across rebuilds | ✅ **Pass** | See below |
 | E7 | `SCContentSharingPicker` without permission | Not started | |
 
@@ -67,3 +67,23 @@ Implementation: non-activating `NSPanel` at floating level, `CanJoinAllSpaces | 
 | Stays visible above an app in fullscreen | E4 | ✅ |
 | Resizing keeps the aspect ratio | §8.3 | ✅ |
 | Closing the panel quits Pinpane | — | ✅ |
+
+## E5: input forwarding with `CGEventPostToPid`
+
+Environment: macOS 26.5.2. Pinpane has Accessibility permission. Targets visible but unfocused (Finder frontmost). Tool: `pinpane poke <ID> click|click-tagged|scroll|key`; fixture `tests/fixtures/e5-input.html` counts the events that reach the page. Verified with window screenshots before and after each event.
+
+| Event | Safari (WebKit) | TextEdit (AppKit) | Terminal | VS Code (Electron) |
+|---|---|---|---|---|
+| Scroll (300 px) | ❌ page did not move, `wheel 0` | ❌ did not move | – (no scrollback to show) | ❌ pixels identical |
+| Left click | ❌ `mousedown 0` | ❌ caret did not move | not tested | not tested (user window) |
+| Left click + window-ID fields 91/92 | ❌ `mousedown 0` | ❌ caret did not move | not tested | not tested |
+| Key "x" | ✅ typed, into the **address bar** (Safari's focused field), not the page | ✅ typed at the caret | ✅ echoed by `cat` | not tested (user window) |
+| Focus change | none | none | none | none |
+
+**Conclusions (2026-12-23):**
+
+1. **Mouse forwarding to a background app does not work** with public event APIs: neither clicks nor scrolls arrive, even with the window-ID fields set. That fails the E5 pass rule ("reliable in at least 2 of 3").
+2. **Keyboard forwarding works in every app tested, without stealing focus**, but keys go to the app's *own* focused field, which may not be what the user sees in the floating window (Safari: address bar, not the page).
+3. Not tested yet: Accessibility actions (`AXPress`, `AXScroll…`), and Strategy D (swap on interact). Both are possible follow-ups.
+
+**Decision, per the plan §2 rule:** F12 (mouse interaction) → **P2, Strategy B/D only**. F13 (keyboard) stays **P1, experimental**, documented as "keys go to the app's focused field".
