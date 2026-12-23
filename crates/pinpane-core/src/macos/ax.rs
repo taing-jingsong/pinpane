@@ -1,6 +1,6 @@
-//! Accessibility experiment (spike E8, plan §11): can the floating window act on its source
-//! through public Accessibility APIs instead of mouse events, which apps ignore (spike E5)?
-//! Not product code yet.
+//! Acting on the source window through public Accessibility APIs, which apps honour in the
+//! background while they ignore posted mouse events (spikes E5, E8). [`raise`] is product code
+//! (jump to source, F12 Strategy D); [`run`] is the spike E8 experiment behind `pinpane debug ax`.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -18,7 +18,6 @@ const SIZE: u32 = 2;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> *mut CFType;
     fn AXUIElementCopyAttributeValue(
         el: &CFType,
@@ -89,23 +88,25 @@ fn describe(el: &CFType) -> String {
 }
 
 fn app(window: &WindowInfo) -> Result<CFRetained<CFType>, Error> {
-    if !unsafe { AXIsProcessTrusted() } {
+    // Asks for the permission the first time, as `poke` does.
+    if !super::input::post_access(true) {
         return Err(Error::Platform(
             "Accessibility permission missing. Enable Pinpane in System Settings → Privacy & Security → Accessibility".into(),
         ));
     }
-    let app = owned(unsafe { AXUIElementCreateApplication(window.process_id as i32) }).ok_or_else(
-        || Error::Platform("could not create the app's accessibility element".into()),
-    )?;
+    owned(unsafe { AXUIElementCreateApplication(window.process_id as i32) })
+        .ok_or_else(|| Error::Platform("could not create the app's accessibility element".into()))
+}
+
+fn web_tree(app: &CFType) {
     // Browsers build their page's tree only for assistive apps that ask: WebKit on
     // AXEnhancedUserInterface, Chromium and Electron on AXManualAccessibility. Errors are fine:
     // most apps have neither.
     for name in ["AXEnhancedUserInterface", "AXManualAccessibility"] {
         unsafe {
-            AXUIElementSetAttributeValue(&app, &CFString::from_str(name), CFBoolean::new(true))
+            AXUIElementSetAttributeValue(app, &CFString::from_str(name), CFBoolean::new(true))
         };
     }
-    Ok(app)
 }
 
 fn element_at(
@@ -209,28 +210,39 @@ fn check(err: AXError, what: &str) -> Result<(), Error> {
     }
 }
 
+/// Brings `window` to the front and makes its app active, switching desktops if needed (F12).
+/// Blocks until the app answers; returns a description of the raised window.
+pub fn raise(window: &WindowInfo) -> Result<String, Error> {
+    let app = app(window)?;
+    let w = find_window(&app, window).ok_or_else(|| no_match(&app))?;
+    check(
+        unsafe { AXUIElementPerformAction(&w, &CFString::from_str("AXRaise")) },
+        "AXRaise",
+    )?;
+    // Not NSRunningApplication.activate: Pinpane never becomes active itself, and macOS may refuse
+    // activation requests from inactive apps. AXFrontmost worked (spike E8).
+    check(
+        unsafe {
+            AXUIElementSetAttributeValue(
+                &app,
+                &CFString::from_str("AXFrontmost"),
+                CFBoolean::new(true),
+            )
+        },
+        "AXFrontmost",
+    )?;
+    Ok(format!("raised {}", describe(&w)))
+}
+
 /// Runs one experiment and returns what happened.
 pub fn run(window: &WindowInfo, action: Ax) -> Result<String, Error> {
+    if let Ax::Raise = action {
+        return raise(window);
+    }
     let app = app(window)?;
+    web_tree(&app);
     match action {
-        Ax::Raise => {
-            let w = find_window(&app, window).ok_or_else(|| no_match(&app))?;
-            check(
-                unsafe { AXUIElementPerformAction(&w, &CFString::from_str("AXRaise")) },
-                "AXRaise",
-            )?;
-            check(
-                unsafe {
-                    AXUIElementSetAttributeValue(
-                        &app,
-                        &CFString::from_str("AXFrontmost"),
-                        CFBoolean::new(true),
-                    )
-                },
-                "AXFrontmost",
-            )?;
-            Ok(format!("raised {}", describe(&w)))
-        }
+        Ax::Raise => unreachable!("handled above"),
         Ax::Hit { fx, fy } => {
             let el = element_at(&app, window, fx, fy)?;
             // Its children too, with frames: shows why the walk stopped there.

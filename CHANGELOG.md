@@ -6,6 +6,11 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Jump to source: double-click a floating window's picture to bring the real window to the front,
+  switching desktops if needed. Needs Accessibility permission; `pinpane doctor` shows it.
+
 ## [0.3.0] - 2026-12-23
 
 Floating windows become adjustable: see-through, click-through, cropped, snapped to edges, or

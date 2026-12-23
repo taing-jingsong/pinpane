@@ -402,7 +402,7 @@ fn doctor() -> Result<(), Error> {
         mark(r.screen_recording)
     );
     println!(
-        "[{}] Accessibility     optional, experimental input only",
+        "[{}] Accessibility     optional: double-click a floating window to jump to its source",
         mark(r.accessibility)
     );
     for line in r.hotkeys {

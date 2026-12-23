@@ -11,8 +11,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSEvent, NSFloatingWindowLevel, NSImage, NSPanel, NSResponder,
-    NSRunningApplication, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSImage,
+    NSPanel, NSResponder, NSRunningApplication, NSView, NSWindow, NSWindowCollectionBehavior,
     NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
     NSWindowWillCloseNotification,
 };
@@ -32,22 +32,46 @@ pub type OnClose = Arc<dyn Fn(Option<Error>) + Send + Sync>;
 /// Runs when a window subclass below is clicked; set once, after the session exists.
 type Action = OnceCell<Box<dyn Fn()>>;
 
+struct PanelActions {
+    minimize: Action,
+    double_click: Action,
+}
+
 define_class!(
-    /// The floating window. Its minimize button turns it into a bubble instead of a Dock tile.
-    // SAFETY: NSPanel allows subclassing; FloatingPanel only overrides `miniaturize:` and does not
-    // implement Drop.
+    /// The floating window. Its minimize button turns it into a bubble instead of a Dock tile, and
+    /// a double-click on its picture jumps to the source window.
+    // SAFETY: NSPanel allows subclassing; FloatingPanel only overrides `miniaturize:` and
+    // `sendEvent:` (passing every event on), and does not implement Drop.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "PinpaneFloatingPanel"]
-    #[ivars = Action]
+    #[ivars = PanelActions]
     struct FloatingPanel;
 
     impl FloatingPanel {
         #[unsafe(method(miniaturize:))]
         fn miniaturize(&self, _sender: Option<&AnyObject>) {
-            if let Some(action) = self.ivars().get() {
+            if let Some(action) = self.ivars().minimize.get() {
                 action();
             }
+        }
+
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            // Here, not in a view: the content view also drags the window (movable by background).
+            // Only on the picture: a double-click on the title bar keeps its system meaning.
+            let on_picture = || {
+                self.contentView()
+                    .is_some_and(|v| event.locationInWindow().y < v.frame().size.height)
+            };
+            if event.r#type() == NSEventType::LeftMouseDown
+                && event.clickCount() == 2
+                && on_picture()
+                && let Some(action) = self.ivars().double_click.get()
+            {
+                action();
+            }
+            unsafe { msg_send![super(self), sendEvent: event] }
         }
     }
 );
@@ -244,7 +268,10 @@ pub fn open_panel(
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
         | NSWindowStyleMask::NonactivatingPanel;
-    let panel = FloatingPanel::alloc(mtm).set_ivars(OnceCell::new());
+    let panel = FloatingPanel::alloc(mtm).set_ivars(PanelActions {
+        minimize: OnceCell::new(),
+        double_click: OnceCell::new(),
+    });
     let panel: Retained<FloatingPanel> = unsafe {
         msg_send![super(panel), initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), size),
             styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
@@ -326,7 +353,19 @@ pub fn open_panel(
     let _ = inner
         .panel
         .ivars()
+        .minimize
         .set(Box::new(move || Inner::toggle(&weak, true)));
+    let _ = inner.panel.ivars().double_click.set(Box::new(move || {
+        // Look the window up again: it may have moved since the panel opened.
+        // shortcut: blocks the main thread until the app answers (AX timeout ~6 s if it hangs);
+        // move to a background queue if a hung source app ever freezes Pinpane.
+        if super::window_info(id)
+            .and_then(|w| super::ax::raise(&w))
+            .is_err()
+        {
+            NSBeep();
+        }
+    }));
     let weak = Rc::downgrade(&inner);
     let _ = bubble_view
         .ivars()
