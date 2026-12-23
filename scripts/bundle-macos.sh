@@ -2,8 +2,9 @@
 # Build pinpane-detect, wrap it in target/Pinpane.app and sign it with a stable identity,
 # so macOS keeps Screen Recording permission across rebuilds (plan §8.5, spike E6).
 #
-# Usage:  scripts/bundle-macos.sh [--run]
-#   --run   also launch the app and print its output
+# Usage:  scripts/bundle-macos.sh [--run [ARGS...]]
+#   --run   also launch the app with ARGS and print its output
+#           e.g. scripts/bundle-macos.sh --run capture 12345 10
 # Env:    PINPANE_SIGN_IDENTITY  signing identity name (default: "Pinpane Dev")
 set -euo pipefail
 
@@ -60,10 +61,11 @@ fi
 echo "Built $APP"
 
 if [[ "${1:-}" == "--run" ]]; then
+    shift
     # Launch through LaunchServices so Pinpane, not the terminal, is the responsible process.
     : > "$LOG" # open --stdout appends; start each run with an empty log
     # "Unable to block on application" only means Pinpane exited before open could wait: ignore it.
-    open -W -n --stdout "$LOG" --stderr "$LOG" "$APP" 2>/dev/null || true
+    open -W -n --stdout "$LOG" --stderr "$LOG" "$APP" --args "$@" 2>/dev/null || true
     sleep 1 # let the app finish writing
     cat "$LOG"
 fi

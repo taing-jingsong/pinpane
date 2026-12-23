@@ -3,7 +3,10 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+pub mod capture;
+
 use block2::RcBlock;
+use objc2::rc::Retained;
 use objc2_foundation::NSError;
 use objc2_screen_capture_kit::{SCShareableContent, SCWindow};
 
@@ -15,6 +18,7 @@ const SC_ERROR_USER_DECLINED: isize = -3801;
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGMainDisplayID() -> u32;
 }
 
 /// Whether macOS has granted Screen Recording to this process's responsible app. Never prompts.
@@ -24,26 +28,35 @@ pub fn screen_capture_allowed() -> bool {
 
 /// Lists normal, on-screen application windows, excluding our own process.
 pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
-    let (tx, rx) = mpsc::channel();
     let own_pid = std::process::id();
+    let content = shareable_content()?;
+    Ok(unsafe { content.windows() }
+        .iter()
+        .filter_map(|w| to_info(&w, own_pid))
+        .collect())
+}
 
-    // Runs on a ScreenCaptureKit queue; convert to plain Rust data there so nothing ObjC crosses threads.
+/// Finds a capturable window by ID, for starting a capture.
+pub(crate) fn find_window(id: WindowId) -> Result<Retained<SCWindow>, Error> {
+    let content = shareable_content()?;
+    unsafe { content.windows() }
+        .iter()
+        .find(|w| u64::from(unsafe { w.windowID() }) == id.0)
+        .ok_or_else(|| Error::Platform(format!("window {} not found or not on screen", id.0)))
+}
+
+/// Snapshot of capturable windows. Blocks until ScreenCaptureKit answers (max 10 s).
+fn shareable_content() -> Result<Retained<SCShareableContent>, Error> {
+    // shortcut: SCShareableContent is an immutable snapshot (Sendable in Swift), so moving it
+    // across threads is safe; objc2 just doesn't mark it Send. Revisit if objc2 adds the impl.
+    struct SendContent(Retained<SCShareableContent>);
+    unsafe impl Send for SendContent {}
+
+    let (tx, rx) = mpsc::channel();
     let handler = RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
-        let result = match (unsafe { content.as_ref() }, unsafe { err.as_ref() }) {
-            (Some(content), _) => Ok(unsafe { content.windows() }
-                .iter()
-                .filter_map(|w| to_info(&w, own_pid))
-                .collect()),
-            (None, Some(err)) if err.code() == SC_ERROR_USER_DECLINED => {
-                Err(Error::PermissionDenied)
-            }
-            (None, Some(err)) => Err(Error::Platform(format!(
-                "{} ({} {})",
-                err.localizedDescription(),
-                err.domain(),
-                err.code()
-            ))),
-            (None, None) => Err(Error::Platform("no content and no error".into())),
+        let result = match unsafe { Retained::retain(content) } {
+            Some(content) => Ok(SendContent(content)),
+            None => Err(to_error(unsafe { err.as_ref() })),
         };
         let _ = tx.send(result);
     });
@@ -56,6 +69,21 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
 
     rx.recv_timeout(Duration::from_secs(10))
         .map_err(|_| Error::Platform("timed out waiting for ScreenCaptureKit".into()))?
+        .map(|c| c.0)
+}
+
+/// Maps a ScreenCaptureKit NSError to our error type.
+pub(crate) fn to_error(err: Option<&NSError>) -> Error {
+    match err {
+        Some(err) if err.code() == SC_ERROR_USER_DECLINED => Error::PermissionDenied,
+        Some(err) => Error::Platform(format!(
+            "{} ({} {})",
+            err.localizedDescription(),
+            err.domain(),
+            err.code()
+        )),
+        None => Error::Platform("ScreenCaptureKit returned neither a result nor an error".into()),
+    }
 }
 
 fn to_info(w: &SCWindow, own_pid: u32) -> Option<WindowInfo> {

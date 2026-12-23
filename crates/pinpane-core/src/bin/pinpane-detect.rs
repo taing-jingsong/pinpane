@@ -1,6 +1,23 @@
-//! Spike: list floatable windows (plan §26 step 4).
+//! Spikes: list floatable windows (plan §26 step 4) and capture one (spike E1).
+//!
+//! Usage: pinpane-detect                       list windows
+//!        pinpane-detect capture <ID> [SECS]   capture a window, print stats each second
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "macos")]
+    if args.first().map(String::as_str) == Some("capture") {
+        let Some(id) = args.get(1).and_then(|a| a.parse().ok()) else {
+            eprintln!("usage: pinpane-detect capture <WINDOW_ID> [SECONDS]");
+            std::process::exit(2);
+        };
+        let secs = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(10);
+        if let Err(e) = capture(pinpane_core::WindowId(id), secs) {
+            fail(e);
+        }
+        return;
+    }
+
     #[cfg(target_os = "macos")]
     match pinpane_core::macos::list_windows() {
         Ok(windows) => {
@@ -16,29 +33,97 @@ fn main() {
                 );
             }
         }
-        Err(e) => {
-            eprintln!("error: {e}");
-            eprintln!(
-                "diagnostics: pid {}, exe {:?}, screen capture preflight = {}",
-                std::process::id(),
-                std::env::current_exe().unwrap_or_default(),
-                pinpane_core::macos::screen_capture_allowed()
-            );
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "diagnostics: responsible process = {}",
-                responsible_process()
-            );
-            std::process::exit(if matches!(e, pinpane_core::Error::PermissionDenied) {
-                3
-            } else {
-                1
-            });
-        }
+        Err(e) => fail(e),
     }
 
     #[cfg(not(target_os = "macos"))]
     eprintln!("only macOS is implemented so far");
+}
+
+#[cfg(target_os = "macos")]
+fn fail(e: pinpane_core::Error) -> ! {
+    eprintln!("error: {e}");
+    eprintln!(
+        "diagnostics: pid {}, exe {:?}, screen capture preflight = {}",
+        std::process::id(),
+        std::env::current_exe().unwrap_or_default(),
+        pinpane_core::macos::screen_capture_allowed()
+    );
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "diagnostics: responsible process = {}",
+        responsible_process()
+    );
+    std::process::exit(if matches!(e, pinpane_core::Error::PermissionDenied) {
+        3
+    } else {
+        1
+    });
+}
+
+/// Spike E1: capture a window and print FPS, frame size, CPU and memory once a second.
+#[cfg(target_os = "macos")]
+fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core::Error> {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::time::{Duration, Instant};
+
+    let cap = pinpane_core::macos::capture::start(id, 30)?;
+    println!("capturing window {} for {secs} s at max 30 FPS", id.0);
+    println!(
+        "{:>4}  {:>6}  {:>6}  {:>11}  {:>6}  {:>8}",
+        "SEC", "FPS", "CALLS", "SIZE", "CPU%", "RSS MB"
+    );
+
+    let (mut frames, mut calls, mut cpu) = (0, 0, cpu_time());
+    let mut tick = Instant::now();
+    let start = tick;
+    let (mut total_cpu, mut total_frames) = (0.0, 0);
+    for sec in 1..=secs {
+        std::thread::sleep(Duration::from_secs(1));
+        let (f, c, now_cpu, now) = (
+            cap.stats.frames.load(Relaxed),
+            cap.stats.callbacks.load(Relaxed),
+            cpu_time(),
+            Instant::now(),
+        );
+        let wall = (now - tick).as_secs_f64();
+        let (w, h) = cap.stats.last_size();
+        println!(
+            "{sec:>4}  {:>6.1}  {:>6}  {:>11}  {:>6.1}  {:>8.1}",
+            (f - frames) as f64 / wall,
+            c - calls,
+            format!("{w}x{h}"),
+            (now_cpu - cpu) / wall * 100.0,
+            peak_rss_mb()
+        );
+        total_cpu += now_cpu - cpu;
+        total_frames += f - frames;
+        (frames, calls, cpu, tick) = (f, c, now_cpu, now);
+    }
+    let wall = start.elapsed().as_secs_f64();
+    println!(
+        "average: {:.1} FPS, {:.1}% CPU (this process only; capture work in WindowServer is not counted)",
+        total_frames as f64 / wall,
+        total_cpu / wall * 100.0
+    );
+    Ok(())
+}
+
+/// User + system CPU seconds used by this process.
+#[cfg(target_os = "macos")]
+fn cpu_time() -> f64 {
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    secs(u.ru_utime) + secs(u.ru_stime)
+}
+
+/// Peak resident memory in MB (macOS reports ru_maxrss in bytes).
+#[cfg(target_os = "macos")]
+fn peak_rss_mb() -> f64 {
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    u.ru_maxrss as f64 / 1_048_576.0
 }
 
 /// Debug-only: which process macOS charges permissions to. Uses a private libSystem function
