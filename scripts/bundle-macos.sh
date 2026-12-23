@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Build pinpane-detect, wrap it in target/Pinpane.app and sign it with a stable identity,
+# Build pinpane, wrap it in target/Pinpane.app and sign it with a stable identity,
 # so macOS keeps Screen Recording permission across rebuilds (plan §8.5, spike E6).
 #
 # Usage:  scripts/bundle-macos.sh [--run [ARGS...]]
 #   --run   also launch the app with ARGS and print its output
-#           e.g. scripts/bundle-macos.sh --run capture 12345 10
+#           e.g. scripts/bundle-macos.sh --run float 12345
 # Env:    PINPANE_SIGN_IDENTITY  signing identity name (default: "Pinpane Dev")
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 IDENTITY="${PINPANE_SIGN_IDENTITY:-Pinpane Dev}" # falls back to Apple Development, see below
 APP=target/macos/Pinpane.app
-BIN=pinpane-detect
+BIN=pinpane
 # Not inside the repo: ~/Documents etc. are protected folders, and macOS refuses to launch
 # Pinpane with output there unless it has that permission too (error -10810).
 LOG="${TMPDIR:-/tmp/}pinpane.log"
@@ -20,7 +20,9 @@ cargo build --bin "$BIN"
 
 # Update in place: deleting and recreating the bundle makes LaunchServices refuse to open it (error -10810).
 mkdir -p "$APP/Contents/MacOS"
-rm -f "$APP/Contents/MacOS/$BIN" # new file, not overwrite: macOS caches signatures per file
+# New files, not overwrites (macOS caches signatures per file); also drops renamed leftovers,
+# which would make the bundle signature invalid.
+rm -f "$APP/Contents/MacOS/"*
 cp "target/debug/$BIN" "$APP/Contents/MacOS/$BIN"
 
 # LSUIElement: no Dock icon. The bundle ID is what macOS attaches the permission to: never change it.

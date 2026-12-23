@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub mod capture;
+pub mod overlay;
 
 use block2::RcBlock;
 use objc2::rc::Retained;

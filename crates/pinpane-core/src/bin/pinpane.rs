@@ -1,18 +1,31 @@
-//! Spikes: list floatable windows (plan §26 step 4) and capture one (spike E1).
+//! Pinpane spike CLI. A real CLI with clap replaces this in Phase 2 (plan §12).
 //!
-//! Usage: pinpane-detect                       list windows
-//!        pinpane-detect capture <ID> [SECS]   capture a window, print stats each second
+//! Usage: pinpane                       list windows
+//!        pinpane capture <ID> [SECS]   capture a window, print stats each second (spike E1)
+//!        pinpane float <ID>            float a live view of a window (spikes E3 + E4)
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "macos")]
     if args.first().map(String::as_str) == Some("capture") {
         let Some(id) = args.get(1).and_then(|a| a.parse().ok()) else {
-            eprintln!("usage: pinpane-detect capture <WINDOW_ID> [SECONDS]");
+            eprintln!("usage: pinpane capture <WINDOW_ID> [SECONDS]");
             std::process::exit(2);
         };
         let secs = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(10);
         if let Err(e) = capture(pinpane_core::WindowId(id), secs) {
+            fail(e);
+        }
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    if args.first().map(String::as_str) == Some("float") {
+        let Some(id) = args.get(1).and_then(|a| a.parse().ok()) else {
+            eprintln!("usage: pinpane float <WINDOW_ID>");
+            std::process::exit(2);
+        };
+        if let Err(e) = pinpane_core::macos::overlay::float(pinpane_core::WindowId(id)) {
             fail(e);
         }
         return;
@@ -67,7 +80,7 @@ fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core::Er
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::{Duration, Instant};
 
-    let cap = pinpane_core::macos::capture::start(id, 30)?;
+    let cap = pinpane_core::macos::capture::start(id, 30, None)?;
     println!("capturing window {} for {secs} s at max 30 FPS", id.0);
     println!(
         "{:>4}  {:>6}  {:>6}  {:>11}  {:>6}  {:>8}",

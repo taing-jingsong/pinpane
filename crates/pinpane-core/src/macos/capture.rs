@@ -1,19 +1,22 @@
 //! Live window capture with ScreenCaptureKit (plan §8.2, spike E1).
-//! This spike only counts frames; displaying them is spike E3.
+//! Frames are counted and, if a layer is given, shown on it (spike E3).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
+use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime};
-use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetIOSurface, CVPixelBufferGetWidth};
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
+use objc2_io_surface::IOSurfaceRef;
+use objc2_quartz_core::CALayer;
 use objc2_screen_capture_kit::{
     SCContentFilter, SCStream, SCStreamConfiguration, SCStreamOutput, SCStreamOutputType,
 };
@@ -39,35 +42,90 @@ impl CaptureStats {
     }
 }
 
+/// Shows frames on a layer. Latest-frame strategy (plan §10): one slot, and at most one pending
+/// main-thread update, so a slow main thread drops stale frames instead of queueing them.
+struct Display {
+    layer: MainThreadBound<Retained<CALayer>>,
+    latest: Mutex<Option<Surface>>,
+    scheduled: AtomicBool,
+}
+
+/// shortcut: IOSurface handles are thread-safe (Apple docs), but objc2 does not mark them Send.
+struct Surface(CFRetained<IOSurfaceRef>);
+unsafe impl Send for Surface {}
+
+impl Display {
+    /// Capture queue: store the frame and wake the main thread unless a wake-up is already pending.
+    fn push(self: &Arc<Self>, surface: CFRetained<IOSurfaceRef>) {
+        *self.latest.lock().unwrap() = Some(Surface(surface));
+        if !self.scheduled.swap(true, Ordering::AcqRel) {
+            let this = self.clone();
+            DispatchQueue::main().exec_async(move || this.present());
+        }
+    }
+
+    /// Main thread: show the newest frame. Zero-copy: the layer reads the IOSurface directly.
+    fn present(&self) {
+        self.scheduled.store(false, Ordering::Release);
+        let Some(Surface(surface)) = self.latest.lock().unwrap().take() else {
+            return;
+        };
+        let mtm = MainThreadMarker::new().expect("dispatched to the main queue");
+        // IOSurfaceRef is toll-free bridged to the IOSurface Objective-C class.
+        let contents: &AnyObject = unsafe { &*(&*surface as *const IOSurfaceRef).cast() };
+        unsafe { self.layer.get(mtm).setContents(Some(contents)) };
+    }
+}
+
+struct Ivars {
+    stats: Arc<CaptureStats>,
+    display: Option<Arc<Display>>,
+}
+
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and FrameCounter does not implement Drop.
     #[unsafe(super(NSObject))]
-    #[ivars = Arc<CaptureStats>]
+    #[ivars = Ivars]
     struct FrameCounter;
 
     unsafe impl NSObjectProtocol for FrameCounter {}
 
     unsafe impl SCStreamOutput for FrameCounter {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn did_output(&self, _stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+        fn did_output(
+            &self,
+            _stream: &SCStream,
+            sample: &CMSampleBuffer,
+            kind: SCStreamOutputType,
+        ) {
             if kind != SCStreamOutputType::Screen {
                 return;
             }
-            let stats = self.ivars();
+            let Ivars { stats, display } = self.ivars();
             stats.callbacks.fetch_add(1, Ordering::Relaxed);
             // Idle frames ("window unchanged") have no image buffer.
             if let Some(pixels) = unsafe { sample.image_buffer() } {
-                let (w, h) = (CVPixelBufferGetWidth(&pixels), CVPixelBufferGetHeight(&pixels));
-                stats.last_size.store((w as u64) << 32 | h as u64, Ordering::Relaxed);
+                let (w, h) = (
+                    CVPixelBufferGetWidth(&pixels),
+                    CVPixelBufferGetHeight(&pixels),
+                );
+                stats
+                    .last_size
+                    .store((w as u64) << 32 | h as u64, Ordering::Relaxed);
                 stats.frames.fetch_add(1, Ordering::Relaxed);
+                if let (Some(display), Some(surface)) =
+                    (display, CVPixelBufferGetIOSurface(Some(&pixels)))
+                {
+                    display.push(surface);
+                }
             }
         }
     }
 );
 
 impl FrameCounter {
-    fn new(stats: Arc<CaptureStats>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(stats);
+    fn new(stats: Arc<CaptureStats>, display: Option<Arc<Display>>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars { stats, display });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -81,7 +139,21 @@ pub struct Capture {
 }
 
 /// Starts capturing one window at up to `fps` frames per second, at its native pixel size.
-pub fn start(window: WindowId, fps: u32) -> Result<Capture, Error> {
+/// With a `layer`, each frame is shown on it; call from the main thread in that case.
+pub fn start(
+    window: WindowId,
+    fps: u32,
+    layer: Option<Retained<CALayer>>,
+) -> Result<Capture, Error> {
+    let display = layer.map(|layer| {
+        let mtm = MainThreadMarker::new()
+            .expect("capture::start with a layer must run on the main thread");
+        Arc::new(Display {
+            layer: MainThreadBound::new(layer, mtm),
+            latest: Mutex::new(None),
+            scheduled: AtomicBool::new(false),
+        })
+    });
     let window = find_window(window)?;
     // SCStream asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists. NSApplication
     // creates it in a full app; until spike E3 adds one, any CoreGraphics display call does.
@@ -107,7 +179,7 @@ pub fn start(window: WindowId, fps: u32) -> Result<Capture, Error> {
             None,
         );
         let stats = Arc::new(CaptureStats::default());
-        let output = FrameCounter::new(stats.clone());
+        let output = FrameCounter::new(stats.clone(), display);
         let queue = DispatchQueue::new("dev.pinpane.capture", None);
         stream
             .addStreamOutput_type_sampleHandlerQueue_error(

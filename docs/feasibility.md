@@ -6,11 +6,13 @@ Results of the spikes in plan §21. Record the macOS version, the machine, and w
 |---|---|---|---|
 | E1 | SCK window capture at 30 FPS | ✅ **Pass** (occluded-window case still to check) | See below |
 | E2 | Minimized / other Space / fullscreen source | Not started | |
-| E3 | IOSurface → CALayer display | Not started | |
-| E4 | NSPanel on top across Spaces, no focus steal | Not started | |
+| E3 | IOSurface → CALayer display | ✅ **Pass** | See below |
+| E4 | NSPanel on top across Spaces, no focus steal | ✅ **Pass** | See below |
 | E5 | Input forwarding | Not started | |
 | E6 | Signed `.app` keeps permission across rebuilds | ✅ **Pass** | See below |
 | E7 | `SCContentSharingPicker` without permission | Not started | |
+
+**Phase 0 exit criteria (plan §21): E1, E3, E4 and E6 pass → met on 2026-12-23.** E5 still decides the scope of interactive mode (Phase 5).
 
 ## E6: permission identity
 
@@ -41,3 +43,27 @@ Environment: macOS 26.5.2, Rust 1.100.1, debug build. Command: `scripts/bundle-m
 - **Open:**
   1. Repeat with the source fully covered by other windows. This is the core premise of the project.
   2. Measure WindowServer's extra CPU on a quiet machine. Its baseline swung between 28% and 52% while the user was active, so the capture cost could not be isolated with `ps`.
+
+## E3 + E4: floating window
+
+Command: `scripts/bundle-macos.sh --run float <ID>` (the binary was renamed from `pinpane-detect` to `pinpane`).
+
+Implementation: non-activating `NSPanel` at floating level, `CanJoinAllSpaces | FullScreenAuxiliary`, `sharingType = None`, aspect ratio locked to the source. Frames go into a single latest-frame slot on the capture queue; the main thread is woken at most once per pending frame and sets the frame's IOSurface as the layer's `contents` (zero-copy, no Metal).
+
+- 2026-12-23. Floating a 900×565-point VS Code window: runs with no errors, **~2% CPU, ~45 MB** (AppKit adds ~23 MB over capture alone).
+- Renaming the executable inside the bundle kept the Screen Recording permission: it is tied to the bundle ID and certificate, not the file name.
+- Gotcha: leftover executables in `Contents/MacOS` make the bundle signature invalid (launch fails with POSIX error 163). The script now clears that folder on each build.
+- Pinpane's panel is excluded from screenshots (`sharingType = None`), so the visual checks below need a person.
+
+**Visual checks (2026-12-23, done by the user on macOS 26.5.2): all passed.** Metal is not needed (§8.4).
+
+| Check | Spike | Result |
+|---|---|---|
+| Panel shows the live window content, and it updates (type in the source) | E3 | ✅ |
+| Movement looks smooth; latency is not noticeable | E3 | ✅ |
+| Stays above other windows when you click another app | E4 | ✅ |
+| Clicking or dragging the panel does not take focus from the app you are typing in | E4 | ✅ |
+| Follows you to another Space (desktop) | E4 | ✅ |
+| Stays visible above an app in fullscreen | E4 | ✅ |
+| Resizing keeps the aspect ratio | §8.3 | ✅ |
+| Closing the panel quits Pinpane | — | ✅ |
