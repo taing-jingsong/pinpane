@@ -27,7 +27,10 @@ pinpane open --window-id 12345 --width 640 --height 400
 pinpane sessions                # floating windows (--json: JSON)
 pinpane close 1                 # close one (--all: every one)
 pinpane start | stop            # background process (other commands start it when needed)
+pinpane panic                   # emergency stop: kill it right away, even if it hangs
 ```
+
+While Pinpane runs, a pin icon in the menu bar offers **Close All Floating Windows** and **Quit Pinpane**.
 
 The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
 

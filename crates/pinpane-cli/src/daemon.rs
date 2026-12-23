@@ -6,11 +6,12 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use std::time::Duration;
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-use pinpane_core::macos::{self, overlay};
+use pinpane_core::macos::{self, menubar, overlay};
 use pinpane_core::{Error, Selector, WindowId};
 use serde_json::{Value, json};
 
@@ -38,11 +39,19 @@ pub fn run() -> Result<(), Error> {
         .ok_or_else(|| Error::Platform("the daemon must run on the main thread".into()))?;
 
     // One daemon per user: the lock is released when this process ends, even by a crash.
-    let lock_path = ipc::dir().join("pinpane.lock");
-    let lock = File::create(&lock_path).map_err(|e| io("cannot create the lock file", e))?;
+    // Not truncated on open: it holds the running daemon's pid, for `pinpane panic`.
+    let mut lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path())
+        .map_err(|e| io("cannot create the lock file", e))?;
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Ok(()); // another daemon runs; the CLI connects to it
     }
+    lock.set_len(0)
+        .and_then(|()| write!(lock, "{}", std::process::id()))
+        .map_err(|e| io("cannot write the lock file", e))?;
 
     // A leftover socket from a crashed daemon refuses connections: replace it.
     let path = ipc::socket_path();
@@ -54,6 +63,13 @@ pub fn run() -> Result<(), Error> {
     let app = NSApplication::sharedApplication(mtm);
     // Accessory: no Dock icon or menu bar, and Pinpane never becomes the active app by itself.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let _menu = menubar::install(
+        mtm,
+        &[
+            ("Close All Floating Windows", close_all),
+            ("Quit Pinpane", quit),
+        ],
+    );
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || serve(stream));
@@ -88,12 +104,48 @@ fn serve(stream: UnixStream) {
     let _ = (&stream).write_all(reply.as_bytes());
 
     if stop {
-        DispatchQueue::main().exec_async(|| {
-            let _ = fs::remove_file(ipc::socket_path());
-            let mtm = MainThreadMarker::new().expect("main queue");
-            NSApplication::sharedApplication(mtm).terminate(None);
-        });
+        DispatchQueue::main().exec_async(quit);
     }
+}
+
+fn lock_path() -> PathBuf {
+    ipc::dir().join("pinpane.lock")
+}
+
+/// Main thread.
+fn close_all() {
+    let all = SESSIONS.with_borrow_mut(std::mem::take);
+    drop(all); // after the borrow: dropping closes the windows
+}
+
+/// Main thread. Ends the process.
+fn quit() {
+    let _ = fs::remove_file(ipc::socket_path());
+    let mtm = MainThreadMarker::new().expect("quit runs on the main thread");
+    NSApplication::sharedApplication(mtm).terminate(None);
+}
+
+/// `pinpane panic`: kills the running daemon without talking to it, so it works even if the
+/// daemon hangs. Returns its pid, or `None` if none runs.
+pub fn kill_running() -> Result<Option<i32>, Error> {
+    let Ok(mut lock) = File::open(lock_path()) else {
+        return Ok(None);
+    };
+    // Getting the lock means no daemon holds it (and the pid inside may belong to anyone now).
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+        return Ok(None);
+    }
+    let mut pid = String::new();
+    let _ = lock.read_to_string(&mut pid);
+    let pid: i32 = pid
+        .trim()
+        .parse()
+        .map_err(|_| Error::Platform(format!("no pid in {}", lock_path().display())))?;
+    if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(Error::Platform(format!("cannot stop pid {pid}: {e}")));
+    }
+    Ok(Some(pid))
 }
 
 /// Checks the version before the command, so a newer CLI gets a clear message.

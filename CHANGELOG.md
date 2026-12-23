@@ -11,6 +11,8 @@ All notable changes to Pinpane are listed here. The format follows
 - Background process: `pinpane start` and `pinpane stop`. It runs inside Pinpane.app and listens
   on a Unix socket only the current user can reach.
 - `pinpane sessions [--json]` and `pinpane close <ID>|--all`.
+- Menu bar item with "Close All Floating Windows" and "Quit Pinpane".
+- `pinpane panic`: kills the background process without talking to it.
 - Exit code `5`: background process unreachable. Exit code `4` also covers unknown session IDs.
 
 ### Changed

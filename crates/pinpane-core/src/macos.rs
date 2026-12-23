@@ -5,6 +5,7 @@ use std::time::Duration;
 
 pub mod capture;
 pub mod input;
+pub mod menubar;
 pub mod overlay;
 
 use block2::RcBlock;

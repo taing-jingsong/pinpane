@@ -60,6 +60,8 @@ enum Command {
     Start,
     /// Stop the background process and close every floating window
     Stop,
+    /// Emergency stop: kill the background process right away, even if it hangs
+    Panic,
     /// Internal: run as the background process, inside Pinpane.app (see daemon.rs)
     #[command(hide = true)]
     Daemon,
@@ -234,6 +236,13 @@ fn run(command: Command) -> Result<(), Error> {
             }
             Err(e) => Err(e),
         },
+        Command::Panic => {
+            match daemon::kill_running()? {
+                Some(pid) => println!("Killed Pinpane (pid {pid}); every floating window is gone."),
+                None => println!("Pinpane is not running."),
+            }
+            Ok(())
+        }
         Command::Daemon => daemon::run(),
         Command::Debug(DebugCommand::Capture { id, seconds }) => {
             debug::capture(WindowId(id), seconds)
