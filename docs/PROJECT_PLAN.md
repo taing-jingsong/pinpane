@@ -1544,4 +1544,4 @@ Spike E8 (`docs/feasibility.md`) replaced mouse forwarding with Accessibility ac
 
 ### Next step
 
-Video mode: spikes E10 (covered or hidden browser windows stop drawing?), E11 (control `<video>` through Apple Events JavaScript), E12 (DRM capture), then auto-crop to the video and media controls. Phase 6 (Windows) after that. Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Video mode: E10 done (`docs/feasibility.md`): browsers stop drawing a hidden video window after ~2 minutes; Chromium can be kept drawing with launch switches, Safari cannot. Next: decide how video mode handles that, then spikes E11 (control `<video>` through Apple Events JavaScript), E12 (DRM capture), then auto-crop to the video and media controls. Phase 6 (Windows) after that. Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).

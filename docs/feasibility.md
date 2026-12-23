@@ -136,3 +136,38 @@ and are missing from `AXWindows` too, so windows that never drew are not judged 
 - Accessibility calls to an app whose windows are all hidden can be slow (macOS throttles it).
   Each floating window makes its scroll calls on its own thread and sums the steps that pile up,
   so a slow app no longer freezes Pinpane.
+
+## E10: video in a browser window nobody can see
+
+Environment: macOS 26.5.2, 2026-12-23, Chrome 159 (throwaway profile), Safari, Brave (YouTube).
+Fixture: a local page with a muted, looping 720p test video (`ffmpeg testsrc2`) and a status line
+(`currentTime`, `requestAnimationFrame` count, `visibilityState`, dropped frames). Windows on
+another desktop. Checked every 20 s by taking two window pictures 0.7 s apart and comparing them,
+and by saving frames straight from a Pinpane capture stream.
+
+| Test | Chrome | Safari |
+|---|---|---|
+| First ~100–120 s after the page loads | ✅ plays, ~30 new frames/s in the stream | ✅ plays |
+| After that, still hidden | ❌ page stops painting; the video area becomes flat dark bands | ❌ page turns black |
+| Same, Chrome started with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` | ✅ played for the whole 5-minute run | (no such option) ❌ |
+| Brave / YouTube, seen through Pinpane | ❌ video area near-black, rest of the page drawn | – |
+
+**Conclusions:**
+
+1. **Browsers stop drawing a video window about 2 minutes after it stops being visible** on any
+   screen (power saving for occluded windows). Recoveries happened in both browsers at the same
+   moment, now and then, so something system-wide wakes them briefly.
+2. **Pinpane's capture does not count as "visible"** and does not cause it: the failure continued
+   with no floating windows open. ScreenCaptureKit just captures what the browser left behind.
+3. **Chromium browsers can be kept drawing** with the switches above (Chrome, Brave, Edge and Arc
+   share them); the page then still reports `visibilityState = visible`. Safari has no equivalent.
+4. Pixel format (`420v` by default, BGRA tried) and `includeChildWindows` make no difference.
+5. Not measured: a source covered by other windows on the desktop being shown (the user's quick
+   check passed, but within the first 2 minutes); minimized sources never deliver frames
+   (see E8 follow-up).
+
+**Consequences for video mode:** floating a video works for as long as the browser keeps drawing
+it. For Chromium browsers Pinpane can tell the user how to start the browser with those switches
+(`pinpane doctor` hint or a helper command); Safari videos on another desktop freeze after ~2
+minutes. Keeping the source window partly visible on the desktop being shown avoids the problem in
+any browser.
