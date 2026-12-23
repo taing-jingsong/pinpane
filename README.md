@@ -27,6 +27,7 @@ pinpane open --window-id 12345 --width 640 --height 400
 pinpane open --app Notes --opacity 0.6 --click-through on
 pinpane open --app Terminal --crop 0,28,600,200   # only part: X,Y,WIDTH,HEIGHT in points from the top-left
 pinpane set 1 --opacity 1 --click-through off   # change a floating window later (--crop off: whole window)
+pinpane set 1 --bubble on       # shrink it to a bubble (or click its yellow button); click the bubble to restore
 pinpane sessions                # floating windows (--json: JSON)
 pinpane close 1                 # close one (--all: every one)
 pinpane start | stop            # background process (other commands start it when needed)

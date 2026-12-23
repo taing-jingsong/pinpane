@@ -11,6 +11,9 @@ All notable changes to Pinpane are listed here. The format follows
 - `pinpane set <ID> --opacity <0.1–1> --click-through on|off --crop X,Y,W,H|off`, and the same
   options on `pinpane open`. Cropping shows only part of the window; the floating window takes
   its shape.
+- Bubbles: a floating window's yellow button (or `--bubble on`) shrinks it to the app's icon,
+  which docks to the nearer screen side and can be dragged. Click it to restore the window where
+  it was. Capture pauses meanwhile. `pinpane sessions` marks bubbles.
 - Floating windows snap to a screen edge or corner when dropped within 20 points of it.
 
 ### Changed

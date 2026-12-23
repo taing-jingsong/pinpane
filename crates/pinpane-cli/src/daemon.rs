@@ -229,6 +229,7 @@ fn handle(command: Command) -> Result<Value, Error> {
                     .map(|(&id, panel)| SessionInfo {
                         id,
                         window: panel.source.clone(),
+                        bubble: panel.is_bubble(),
                     })
                     .collect::<Vec<_>>()
             })
@@ -238,6 +239,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             opacity,
             click_through,
             crop,
+            bubble,
         } => {
             // The CLI checks this too; below 0.1 the window is lost on screen.
             if let Some(o) = opacity
@@ -248,7 +250,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             on_main(move || {
                 SESSIONS.with_borrow(|s| {
                     let panel = s.get(&id).ok_or(Error::SessionNotFound(id))?;
-                    // First: it is the one setting that can be refused.
+                    // First: unlike the next two, it can be refused.
                     match crop {
                         Some(Crop::Off) => panel.set_crop(None)?,
                         Some(Crop::Area(r)) => panel.set_crop(Some(r))?,
@@ -259,6 +261,9 @@ fn handle(command: Command) -> Result<Value, Error> {
                     }
                     if let Some(on) = click_through {
                         panel.set_click_through(on);
+                    }
+                    if let Some(on) = bubble {
+                        panel.set_bubble(on)?;
                     }
                     Ok(())
                 })
@@ -314,6 +319,7 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
     Ok(SessionInfo {
         id: session,
         window,
+        bubble: false,
     })
 }
 

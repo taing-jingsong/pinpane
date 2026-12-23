@@ -172,6 +172,16 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// Stops delivering frames until [`Capture::resume`].
+    pub fn pause(&self) -> Result<(), Error> {
+        wait_for(|done| unsafe { self.stream.stopCaptureWithCompletionHandler(Some(&done)) })
+    }
+
+    /// Fails if the source window is gone.
+    pub fn resume(&self) -> Result<(), Error> {
+        wait_for(|done| unsafe { self.stream.startCaptureWithCompletionHandler(Some(&done)) })
+    }
+
     /// Captures only `crop` (points from the window's top-left corner), or the whole window with
     /// `None`. Returns the captured size, in points.
     pub fn set_crop(&self, crop: Option<Rect>) -> Result<(f64, f64), Error> {

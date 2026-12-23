@@ -45,7 +45,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Change a floating window's opacity, click-through or crop
+    /// Change a floating window's opacity, click-through, crop or bubble
     Set {
         /// Session ID, from `pinpane sessions`
         id: u32,
@@ -107,11 +107,17 @@ struct Look {
     /// Show only part of the window: X,Y,WIDTH,HEIGHT in points from its top-left corner, or off
     #[arg(long, value_name = "X,Y,W,H|off", value_parser = crop, allow_hyphen_values = true)]
     crop: Option<ipc::Crop>,
+    /// Shrink to a bubble showing the app's icon (click it to restore): on or off
+    #[arg(long, value_name = "on|off", value_parser = on_off())]
+    bubble: Option<bool>,
 }
 
 impl Look {
     fn is_empty(&self) -> bool {
-        self.opacity.is_none() && self.click_through.is_none() && self.crop.is_none()
+        self.opacity.is_none()
+            && self.click_through.is_none()
+            && self.crop.is_none()
+            && self.bubble.is_none()
     }
 }
 
@@ -194,6 +200,7 @@ fn set_look(id: u32, look: Look) -> Result<(), Error> {
             opacity: look.opacity,
             click_through: look.click_through,
             crop: look.crop,
+            bubble: look.bubble,
         })?;
     }
     Ok(())
@@ -295,7 +302,8 @@ fn run(command: Command) -> Result<(), Error> {
                         title,
                         ..
                     } = s.window;
-                    println!("{:>4}  {window:>8}  {app_name:<20}  {title}", s.id);
+                    let bubble = if s.bubble { "  (bubble)" } else { "" };
+                    println!("{:>4}  {window:>8}  {app_name:<20}  {title}{bubble}", s.id);
                 }
             }
             Ok(())
@@ -306,7 +314,7 @@ fn run(command: Command) -> Result<(), Error> {
                 <Cli as clap::CommandFactory>::command()
                     .error(
                         clap::error::ErrorKind::MissingRequiredArgument,
-                        "nothing to change: pass --opacity, --click-through or --crop",
+                        "nothing to change: pass --opacity, --click-through, --crop or --bubble",
                     )
                     .exit();
             }

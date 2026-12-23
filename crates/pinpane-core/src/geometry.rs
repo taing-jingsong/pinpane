@@ -26,9 +26,41 @@ pub fn snap(x: f64, y: f64, w: f64, h: f64, area: &crate::Rect, threshold: f64) 
     )
 }
 
+/// Where a bubble at `x`,`y` (size `w`×`h`) docks: flush to the nearer side of `area`, kept
+/// inside it vertically.
+pub fn dock_to_side(x: f64, y: f64, w: f64, h: f64, area: &crate::Rect) -> (f64, f64) {
+    let left = x + w / 2.0 < area.x + area.width / 2.0;
+    let x = if left {
+        area.x
+    } else {
+        area.x + area.width - w
+    };
+    (x, y.min(area.y + area.height - h).max(area.y))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{fit, snap};
+    use super::{dock_to_side, fit, snap};
+
+    #[test]
+    fn dock_goes_to_nearer_side_and_stays_inside() {
+        let area = crate::Rect {
+            x: 0.0,
+            y: 25.0,
+            width: 1000.0,
+            height: 800.0,
+        };
+        assert_eq!(dock_to_side(300.0, 400.0, 56.0, 56.0, &area), (0.0, 400.0));
+        assert_eq!(
+            dock_to_side(600.0, 400.0, 56.0, 56.0, &area),
+            (944.0, 400.0)
+        );
+        assert_eq!(
+            dock_to_side(600.0, 900.0, 56.0, 56.0, &area),
+            (944.0, 769.0)
+        ); // above
+        assert_eq!(dock_to_side(-80.0, 0.0, 56.0, 56.0, &area), (0.0, 25.0)); // below, offscreen
+    }
 
     #[test]
     fn snap_pulls_near_edges_only() {

@@ -45,6 +45,8 @@ pub enum Command {
         click_through: Option<bool>,
         #[serde(default)]
         crop: Option<Crop>,
+        #[serde(default)]
+        bubble: Option<bool>,
     },
     /// Closes one session, or all with `None`. Replies `{"closed": <count>}`.
     Close { id: Option<u32> },
@@ -75,6 +77,9 @@ pub enum Target {
 pub struct SessionInfo {
     pub id: u32,
     pub window: WindowInfo,
+    /// Shrunk to a bubble.
+    #[serde(default)]
+    pub bubble: bool,
 }
 
 /// Checks that only the app itself can make: permissions belong to the process asking.
@@ -255,7 +260,8 @@ mod tests {
                     y: 10.0,
                     width: 200.0,
                     height: 100.0
-                }))
+                })),
+                bubble: None
             }
         );
 
