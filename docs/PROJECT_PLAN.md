@@ -1540,8 +1540,8 @@ Spike E8 (`docs/feasibility.md`) replaced mouse forwarding with Accessibility ac
 - ✅ Jump to source (F12, Strategy D, minus moving the window): double-click the picture → `AXRaise` + `AXFrontmost`; works across desktops.
 - ✅ Scroll-through: scrolling over the picture sets the source scroll bar's `AXValue`, on a per-panel thread. Native apps only; not web pages, Chrome or Electron, and not sources on a hidden desktop (`AXWindows` lists only windows on desktops being shown).
 - ✅ Closed-source check: capture callbacks plus Accessibility tell a closed source from a minimized one (ScreenCaptureKit keeps capturing a closed window while its app runs).
-- Skipped: pressing buttons through the picture (would need click-to-element mapping; fails silently in web and Electron apps).
+- ✅ Press through the picture (after v0.4.0): ⌘-click runs `AXPress` on the source element under the point (same tree walk and thread as scrolling); beeps when nothing is pressable. Native apps only. ⌘ keeps plain click-drag (move) and double-click (jump) as they were.
 
 ### Next step
 
-Phase 5: spike E9 (press buttons through the picture with `AXUIElementCopyElementAtPosition` + `AXPress`). Then video mode: spikes E10 (covered or hidden browser windows stop drawing?), E11 (control `<video>` through Apple Events JavaScript), E12 (DRM capture), then auto-crop to the video and media controls. Phase 6 (Windows) after that. Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Video mode: spikes E10 (covered or hidden browser windows stop drawing?), E11 (control `<video>` through Apple Events JavaScript), E12 (DRM capture), then auto-crop to the video and media controls. Phase 6 (Windows) after that. Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).

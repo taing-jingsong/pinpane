@@ -251,6 +251,21 @@ pub fn raise(window: &WindowInfo) -> Result<String, Error> {
     Ok(format!("raised {}", describe(&w)))
 }
 
+/// Runs `AXPress` on the element at a point given as fractions (0..1) of the window's size, or on
+/// its nearest ancestor that supports it (F12). Native apps only, as for scrolling.
+pub fn press(window: &WindowInfo, fx: f64, fy: f64) -> Result<String, Error> {
+    let app = app(window)?;
+    let el = lineage(element_at(&app, window, fx, fy)?, 8)
+        .into_iter()
+        .find(|e| actions(e).iter().any(|a| a == "AXPress"))
+        .ok_or_else(|| Error::Platform("nothing pressable at that point".into()))?;
+    check(
+        unsafe { AXUIElementPerformAction(&el, &CFString::from_str("AXPress")) },
+        "AXPress",
+    )?;
+    Ok(format!("pressed {}", describe(&el)))
+}
+
 /// The vertical scroll bar of the scroll area under a point of a window, to scroll it from the
 /// floating window (F12). Native apps only: web pages expose no scroll areas in the background.
 pub struct ScrollTarget {
@@ -342,17 +357,7 @@ pub fn run(window: &WindowInfo, action: Ax) -> Result<String, Error> {
             lines.extend(children);
             Ok(lines.join("\n"))
         }
-        Ax::Press { fx, fy } => {
-            let el = lineage(element_at(&app, window, fx, fy)?, 8)
-                .into_iter()
-                .find(|e| actions(e).iter().any(|a| a == "AXPress"))
-                .ok_or_else(|| Error::Platform("nothing pressable at that point".into()))?;
-            check(
-                unsafe { AXUIElementPerformAction(&el, &CFString::from_str("AXPress")) },
-                "AXPress",
-            )?;
-            Ok(format!("pressed {}", describe(&el)))
-        }
+        Ax::Press { fx, fy } => press(window, fx, fy),
         Ax::Scroll { fx, fy } => {
             let mut target = ScrollTarget::at(window, fx, fy)?;
             let before = target.value;

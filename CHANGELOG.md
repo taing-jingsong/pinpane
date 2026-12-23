@@ -6,6 +6,12 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- ⌘-click a button in a floating window's picture to press it in the source window, in native
+  Mac apps on a desktop that is showing. Pinpane beeps when there is nothing to press there (web
+  pages, Chrome and Electron apps).
+
 ## [0.4.0] - 2026-12-23
 
 Floating windows start to talk back: jump to the source and scroll it from the picture.

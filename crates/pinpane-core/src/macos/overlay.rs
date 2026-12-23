@@ -13,10 +13,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSImage,
-    NSPanel, NSResponder, NSRunningApplication, NSView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
-    NSWindowWillCloseNotification,
+    NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventModifierFlags, NSEventType,
+    NSFloatingWindowLevel, NSImage, NSPanel, NSResponder, NSRunningApplication, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowDidMoveNotification, NSWindowSharingType,
+    NSWindowStyleMask, NSWindowWillCloseNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -38,12 +38,14 @@ type EventAction = OnceCell<Box<dyn Fn(&NSEvent)>>;
 struct PanelActions {
     minimize: Action,
     double_click: Action,
+    command_click: EventAction,
     scroll: EventAction,
 }
 
 define_class!(
     /// The floating window. Its minimize button turns it into a bubble instead of a Dock tile, and
-    /// a double-click on its picture jumps to the source window.
+    /// a double-click on its picture jumps to the source window. A ⌘-click presses the button
+    /// under it in the source.
     // SAFETY: NSPanel allows subclassing; FloatingPanel only overrides `miniaturize:` and
     // `sendEvent:` (passing every event on), and does not implement Drop.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
@@ -70,6 +72,15 @@ define_class!(
             };
             let actions = self.ivars();
             match event.r#type() {
+                NSEventType::LeftMouseDown
+                    if event.modifierFlags().contains(NSEventModifierFlags::Command)
+                        && on_picture() =>
+                {
+                    if let Some(action) = actions.command_click.get() {
+                        action(event);
+                    }
+                    return; // not passed on: the window must not start a drag
+                }
                 NSEventType::LeftMouseDown if event.clickCount() == 2 && on_picture() => {
                     if let Some(action) = actions.double_click.get() {
                         action();
@@ -156,9 +167,9 @@ const LINE: f64 = 10.0;
 /// Scroll events closer together than this belong to one gesture, which reuses its target.
 const GESTURE: Duration = Duration::from_millis(300);
 
-/// Work for a panel's scroll thread, which makes the Accessibility calls: an app on another
+/// Work for a panel's Accessibility thread, which scrolls and presses in the source: an app on another
 /// desktop answers slowly (macOS throttles it), and waiting would freeze the floating window.
-enum ScrollMsg {
+enum AxMsg {
     /// A new gesture at (u, v), fractions of the picture from its top-left corner.
     Start {
         u: f64,
@@ -168,17 +179,19 @@ enum ScrollMsg {
     },
     /// Points of picture to scroll, as a scroll wheel's delta.
     Delta(f64),
+    /// Press the button at (u, v) of the picture.
+    Press { u: f64, v: f64, crop: Option<Rect> },
 }
 
-/// Finds the scroll area under (u, v) of the picture, with source points per picture point.
-fn scroll_target(
+/// The source window now, the point at (u, v) of the picture as fractions of the window's size,
+/// and the part of the window the picture shows.
+fn source_point(
     id: WindowId,
     u: f64,
     v: f64,
     crop: Option<Rect>,
-    view_width: f64,
-) -> Option<(ax::ScrollTarget, f64)> {
-    let w = super::window_info(id).ok()?;
+) -> Result<(WindowInfo, f64, f64, Rect), Error> {
+    let w = super::window_info(id)?;
     let b = w.bounds;
     let c = crop.unwrap_or(Rect {
         x: 0.0,
@@ -190,12 +203,24 @@ fn scroll_target(
         (c.x + u * c.width) / b.width,
         (c.y + v * c.height) / b.height,
     );
+    Ok((w, fx, fy, c))
+}
+
+/// Finds the scroll area under (u, v) of the picture, with source points per picture point.
+fn scroll_target(
+    id: WindowId,
+    u: f64,
+    v: f64,
+    crop: Option<Rect>,
+    view_width: f64,
+) -> Option<(ax::ScrollTarget, f64)> {
+    let (w, fx, fy, c) = source_point(id, u, v, crop).ok()?;
     let target = ax::ScrollTarget::at(&w, fx, fy).ok()?;
     Some((target, c.width / view_width))
 }
 
 /// Starts the scroll thread; it ends when the sender is dropped.
-fn scroll_thread(id: WindowId) -> mpsc::Sender<ScrollMsg> {
+fn ax_thread(id: WindowId) -> mpsc::Sender<AxMsg> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut target: Option<(ax::ScrollTarget, f64)> = None;
@@ -211,7 +236,7 @@ fn scroll_thread(id: WindowId) -> mpsc::Sender<ScrollMsg> {
             let mut dy = 0.0;
             for msg in std::iter::once(first).chain(rx.try_iter()) {
                 match msg {
-                    ScrollMsg::Start {
+                    AxMsg::Start {
                         u,
                         v,
                         crop,
@@ -220,7 +245,14 @@ fn scroll_thread(id: WindowId) -> mpsc::Sender<ScrollMsg> {
                         apply(&mut target, std::mem::take(&mut dy));
                         target = scroll_target(id, u, v, crop, view_width);
                     }
-                    ScrollMsg::Delta(d) => dy += d,
+                    AxMsg::Delta(d) => dy += d,
+                    AxMsg::Press { u, v, crop } => {
+                        let pressed = source_point(id, u, v, crop)
+                            .and_then(|(w, fx, fy, _)| ax::press(&w, fx, fy));
+                        if pressed.is_err() {
+                            DispatchQueue::main().exec_async(|| NSBeep());
+                        }
+                    }
                 }
             }
             apply(&mut target, dy);
@@ -242,7 +274,7 @@ struct Inner {
     crop: Cell<Option<Rect>>,
     /// When the last scroll event came, to tell gestures apart.
     last_scroll: Cell<Option<Instant>>,
-    scroller: mpsc::Sender<ScrollMsg>,
+    ax_worker: mpsc::Sender<AxMsg>,
     source: WindowInfo,
     /// Capture callbacks counted at the last watchdog check.
     callbacks: Cell<u64>,
@@ -320,7 +352,7 @@ impl Inner {
         // Looking up the scroll area costs many Accessibility calls: once per gesture.
         if !matches!(self.last_scroll.replace(Some(now)), Some(last) if now - last < GESTURE) {
             let p = event.locationInWindow();
-            let _ = self.scroller.send(ScrollMsg::Start {
+            let _ = self.ax_worker.send(AxMsg::Start {
                 // AppKit's y axis points up.
                 u: p.x / size.width,
                 v: 1.0 - p.y / size.height,
@@ -328,7 +360,20 @@ impl Inner {
                 view_width: size.width,
             });
         }
-        let _ = self.scroller.send(ScrollMsg::Delta(dy));
+        let _ = self.ax_worker.send(AxMsg::Delta(dy));
+    }
+
+    /// Presses the source's button under a ⌘-click (F12, native apps only); beeps if none.
+    fn press(&self, event: &NSEvent) {
+        let Some(view) = self.panel.contentView() else {
+            return;
+        };
+        let (size, p) = (view.frame().size, event.locationInWindow());
+        let _ = self.ax_worker.send(AxMsg::Press {
+            u: p.x / size.width,
+            v: 1.0 - p.y / size.height,
+            crop: self.crop.get(),
+        });
     }
 
     /// For the window callbacks, which have no one to report an error to.
@@ -423,6 +468,7 @@ pub fn open_panel(
     let panel = FloatingPanel::alloc(mtm).set_ivars(PanelActions {
         minimize: OnceCell::new(),
         double_click: OnceCell::new(),
+        command_click: OnceCell::new(),
         scroll: OnceCell::new(),
     });
     let panel: Retained<FloatingPanel> = unsafe {
@@ -503,7 +549,7 @@ pub fn open_panel(
         on_close,
         crop: Cell::new(None),
         last_scroll: Cell::new(None),
-        scroller: scroll_thread(id),
+        ax_worker: ax_thread(id),
         source: source.clone(),
         callbacks: Cell::new(0),
         gone: Cell::new(0),
@@ -541,6 +587,16 @@ pub fn open_panel(
         .set(Box::new(move |event: &NSEvent| {
             if let Some(inner) = weak.upgrade() {
                 inner.scroll(event);
+            }
+        }));
+    let weak = Rc::downgrade(&inner);
+    let _ = inner
+        .panel
+        .ivars()
+        .command_click
+        .set(Box::new(move |event: &NSEvent| {
+            if let Some(inner) = weak.upgrade() {
+                inner.press(event);
             }
         }));
     let _ = inner.panel.ivars().double_click.set(Box::new(move || {
