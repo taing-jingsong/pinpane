@@ -39,6 +39,18 @@ impl Drop for Panel {
     }
 }
 
+impl Panel {
+    /// 0.0 is invisible, 1.0 opaque.
+    pub fn set_opacity(&self, opacity: f64) {
+        self.panel.setAlphaValue(opacity);
+    }
+
+    /// With `true`, clicks pass through to the windows behind (F09).
+    pub fn set_click_through(&self, on: bool) {
+        self.panel.setIgnoresMouseEvents(on);
+    }
+}
+
 /// Opens a floating window showing `id`, sized to fit in `max_width`×`max_height` points.
 /// Must run on the main thread of an app whose event loop runs (or will run).
 pub fn open_panel(

@@ -24,6 +24,8 @@ pinpane list                    # windows on this desktop (--all: every desktop,
 pinpane open --app Safari       # float a live view; prints its session ID and returns
 pinpane open --title "build log" --first
 pinpane open --window-id 12345 --width 640 --height 400
+pinpane open --app Notes --opacity 0.6 --click-through on
+pinpane set 1 --opacity 1 --click-through off   # change a floating window later
 pinpane sessions                # floating windows (--json: JSON)
 pinpane close 1                 # close one (--all: every one)
 pinpane start | stop            # background process (other commands start it when needed)
@@ -37,7 +39,7 @@ While Pinpane runs, a pin icon in the menu bar offers **Close All Floating Windo
 
 `pinpane doctor` shows whether each hotkey is registered or taken by another app.
 
-The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
+The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes. With `--click-through on`, clicks go to the windows behind it, so you can't move or close it with the mouse: use `pinpane set <ID> --click-through off`, `pinpane close` or ⌃⌥⌘X.
 
 **Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window or session not found · `5` background process unreachable.
 

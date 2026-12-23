@@ -37,6 +37,13 @@ pub enum Command {
     },
     /// Replies `[SessionInfo]`.
     Sessions,
+    /// Changes how a session's window looks or behaves; `None` keeps a setting.
+    /// Replies `{}`.
+    Set {
+        id: u32,
+        opacity: Option<f64>,
+        click_through: Option<bool>,
+    },
     /// Closes one session, or all with `None`. Replies `{"closed": <count>}`.
     Close { id: Option<u32> },
     /// Replies `DoctorReport`.
@@ -218,6 +225,19 @@ mod tests {
                 first: false,
                 width: 400.0,
                 height: 300.0
+            }
+        );
+
+        let req: Request = serde_json::from_str(
+            r#"{"version":1,"command":"set","id":2,"opacity":0.5,"click_through":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req.command,
+            Command::Set {
+                id: 2,
+                opacity: Some(0.5),
+                click_through: None
             }
         );
 

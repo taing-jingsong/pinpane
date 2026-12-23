@@ -233,6 +233,31 @@ fn handle(command: Command) -> Result<Value, Error> {
                     .collect::<Vec<_>>()
             })
         })),
+        Command::Set {
+            id,
+            opacity,
+            click_through,
+        } => {
+            // The CLI checks this too; below 0.1 the window is lost on screen.
+            if let Some(o) = opacity
+                && !(0.1..=1.0).contains(&o)
+            {
+                return Err(Error::Platform("opacity must be between 0.1 and 1".into()));
+            }
+            on_main(move || {
+                SESSIONS.with_borrow(|s| {
+                    let panel = s.get(&id).ok_or(Error::SessionNotFound(id))?;
+                    if let Some(o) = opacity {
+                        panel.set_opacity(o);
+                    }
+                    if let Some(on) = click_through {
+                        panel.set_click_through(on);
+                    }
+                    Ok(())
+                })
+            })?;
+            Ok(json!({}))
+        }
         Command::Close { id } => {
             let closed = on_main(move || {
                 // Take the panels out first: they close when dropped, after the borrow ends.

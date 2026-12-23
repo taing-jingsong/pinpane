@@ -4,6 +4,13 @@ All notable changes to Pinpane are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `pinpane set <ID> --opacity <0.1–1> --click-through on|off`, and the same two options on
+  `pinpane open`.
+
 ## [0.2.0] - 2026-12-23
 
 Pinpane becomes a background utility: commands return right away, and floating windows stay
@@ -55,5 +62,6 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/OWNER/pinpane/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OWNER/pinpane/releases/tag/v0.1.0

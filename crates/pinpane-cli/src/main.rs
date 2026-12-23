@@ -45,6 +45,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Change a floating window's opacity or click-through
+    Set {
+        /// Session ID, from `pinpane sessions`
+        id: u32,
+        #[command(flatten)]
+        look: Look,
+    },
     /// Close a floating window
     Close {
         /// Session ID, from `pinpane sessions`
@@ -84,6 +91,19 @@ struct OpenArgs {
     /// Maximum initial height, in points
     #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
     height: f64,
+    #[command(flatten)]
+    look: Look,
+}
+
+#[derive(Args)]
+struct Look {
+    /// Window opacity, from 0.1 to 1
+    #[arg(long, value_parser = opacity)]
+    opacity: Option<f64>,
+    /// Let clicks pass through the window: on or off. Undo with `pinpane set <ID>
+    /// --click-through off`, `pinpane close` or ⌃⌥⌘X
+    #[arg(long, value_name = "on|off", value_parser = on_off())]
+    click_through: Option<bool>,
 }
 
 #[derive(Args)]
@@ -123,6 +143,30 @@ fn positive(s: &str) -> Result<f64, String> {
         Ok(v) if v >= 50.0 => Ok(v),
         _ => Err("must be a number of at least 50".into()),
     }
+}
+
+fn on_off() -> impl clap::builder::TypedValueParser<Value = bool> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(["on", "off"]).map(|s| s == "on")
+}
+
+fn opacity(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if (0.1..=1.0).contains(&v) => Ok(v),
+        _ => Err("must be a number from 0.1 to 1".into()),
+    }
+}
+
+/// Sends `look` to session `id`, unless it changes nothing.
+fn set_look(id: u32, look: Look) -> Result<(), Error> {
+    if look.opacity.is_some() || look.click_through.is_some() {
+        let _: serde_json::Value = ipc::call(ipc::Command::Set {
+            id,
+            opacity: look.opacity,
+            click_through: look.click_through,
+        })?;
+    }
+    Ok(())
 }
 
 /// Exit codes are part of the public interface (plan §12): never change them.
@@ -186,6 +230,7 @@ fn run(command: Command) -> Result<(), Error> {
                 width: args.width,
                 height: args.height,
             })?;
+            set_look(s.id, args.look)?;
             println!(
                 "Session {}: {} — {}. Close it with `pinpane close {}`.",
                 s.id, s.window.app_name, s.window.title, s.id
@@ -211,6 +256,18 @@ fn run(command: Command) -> Result<(), Error> {
                 }
             }
             Ok(())
+        }
+        Command::Set { id, look } => {
+            if look.opacity.is_none() && look.click_through.is_none() {
+                // A usage mistake: let clap print it and exit 2, like other bad arguments.
+                <Cli as clap::CommandFactory>::command()
+                    .error(
+                        clap::error::ErrorKind::MissingRequiredArgument,
+                        "nothing to change: pass --opacity or --click-through",
+                    )
+                    .exit();
+            }
+            set_look(id, look)
         }
         Command::Close { id, all } => {
             let reply: serde_json::Value = ipc::call(Ipc::Close {
