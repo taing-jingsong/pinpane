@@ -11,6 +11,11 @@ All notable changes to Pinpane are listed here. The format follows
 - `pinpane set <ID> --opacity <0.1–1> --click-through on|off`, and the same two options on
   `pinpane open`.
 
+### Changed
+
+- `pinpane list` says how many windows are on other desktops, so a fullscreen terminal no
+  longer looks like the only window.
+
 ## [0.2.0] - 2026-12-23
 
 Pinpane becomes a background utility: commands return right away, and floating windows stay

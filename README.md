@@ -20,7 +20,7 @@ The first run asks for Screen Recording permission for **Pinpane**. Signing setu
 ## Use
 
 ```bash
-pinpane list                    # windows on this desktop (--all: every desktop, --json: JSON)
+pinpane list                    # windows on this desktop, and how many are elsewhere (--all: every desktop, --json: JSON)
 pinpane open --app Safari       # float a live view; prints its session ID and returns
 pinpane open --title "build log" --first
 pinpane open --window-id 12345 --width 640 --height 400

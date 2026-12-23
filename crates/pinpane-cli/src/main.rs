@@ -207,12 +207,21 @@ fn run(command: Command) -> Result<(), Error> {
                     "{:>8}  {:>7}  {:>11}  {:<20}  TITLE",
                     "ID", "PID", "SIZE", "APP"
                 );
-                for w in windows {
+                for w in &windows {
                     let size = format!("{}x{}", w.bounds.width, w.bounds.height);
                     println!(
                         "{:>8}  {:>7}  {:>11}  {:<20}  {}",
                         w.id.0, w.process_id, size, w.app_name, w.title
                     );
+                }
+                // A fullscreen terminal is a desktop of its own, so the list can look empty.
+                if !all {
+                    let every: Vec<WindowInfo> = ipc::call(Ipc::List { all: true })?;
+                    match every.len().saturating_sub(windows.len()) {
+                        0 => {}
+                        1 => eprintln!("1 more window on other desktops: pinpane list --all"),
+                        n => eprintln!("{n} more windows on other desktops: pinpane list --all"),
+                    }
                 }
             }
             Ok(())
