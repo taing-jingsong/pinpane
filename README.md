@@ -40,7 +40,7 @@ While Pinpane runs, a pin icon in the menu bar offers **Close All Floating Windo
 
 `pinpane doctor` shows whether each hotkey is registered or taken by another app.
 
-The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes. With `--click-through on`, clicks go to the windows behind it, so you can't move or close it with the mouse: use `pinpane set <ID> --click-through off`, `pinpane close` or ⌃⌥⌘X.
+The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes, and snaps flush to a screen edge or corner when you drop it within 20 points of one. With `--click-through on`, clicks go to the windows behind it, so you can't move or close it with the mouse: use `pinpane set <ID> --click-through off`, `pinpane close` or ⌃⌥⌘X.
 
 **Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window or session not found · `5` background process unreachable.
 

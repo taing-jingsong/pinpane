@@ -1,5 +1,6 @@
 //! Native floating window (plan §8.3, spikes E3 + E4).
 
+use std::ptr::NonNull;
 use std::sync::Arc;
 
 use block2::RcBlock;
@@ -8,10 +9,11 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSWindowCollectionBehavior,
-    NSWindowSharingType, NSWindowStyleMask, NSWindowWillCloseNotification,
+    NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSWindow, NSWindowCollectionBehavior,
+    NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
+    NSWindowWillCloseNotification,
 };
-use objc2_foundation::{NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::kCAGravityResizeAspect;
 
 use super::capture;
@@ -27,14 +29,16 @@ pub struct Panel {
     /// The window shown, as it was when the panel opened.
     pub source: WindowInfo,
     panel: Retained<NSPanel>,
-    observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    observers: [Retained<ProtocolObject<dyn NSObjectProtocol>>; 2],
     capture: capture::Capture,
 }
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        // Remove the observer first, so closing here is not reported as a user close.
-        unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.observer.as_ref()) };
+        // Remove the observers first, so closing here is not reported as a user close.
+        for observer in &self.observers {
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
+        }
         self.panel.close();
     }
 }
@@ -125,19 +129,66 @@ pub fn open_panel(
     let capture = capture::start(id, 30, Some(layer), Some(on_stop))?;
     panel.orderFrontRegardless();
 
+    let center = NSNotificationCenter::defaultCenter();
     let closed = RcBlock::new(move |_| on_close(None));
-    let observer = unsafe {
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(NSWindowWillCloseNotification),
-            Some(&panel),
-            None,
-            &closed,
-        )
+    let moved = RcBlock::new(|n: NonNull<NSNotification>| {
+        if let Some(window) = unsafe { n.as_ref() }
+            .object()
+            .and_then(|o| o.downcast::<NSWindow>().ok())
+        {
+            snap_to_edges(&window);
+        }
+    });
+    let observers = unsafe {
+        [
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWindowWillCloseNotification),
+                Some(&panel),
+                None,
+                &closed,
+            ),
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWindowDidMoveNotification),
+                Some(&panel),
+                None,
+                &moved,
+            ),
+        ]
     };
     Ok(Panel {
         source,
         panel,
-        observer,
+        observers,
         capture,
     })
+}
+
+/// Points from a screen edge within which a dropped window moves flush to it (F15).
+const SNAP_DISTANCE: f64 = 20.0;
+
+/// Moves `window` flush to the nearby edges of its screen's usable area (no menu bar or Dock).
+fn snap_to_edges(window: &NSWindow) {
+    let Some(screen) = window.screen() else {
+        return;
+    };
+    let v = screen.visibleFrame();
+    let area = Rect {
+        x: v.origin.x,
+        y: v.origin.y,
+        width: v.size.width,
+        height: v.size.height,
+    };
+    let f = window.frame();
+    let (x, y) = crate::geometry::snap(
+        f.origin.x,
+        f.origin.y,
+        f.size.width,
+        f.size.height,
+        &area,
+        SNAP_DISTANCE,
+    );
+    // Moving posts another move notification: only move when it changes something.
+    if (x, y) != (f.origin.x, f.origin.y) {
+        window.setFrameOrigin(NSPoint::new(x, y));
+    }
 }

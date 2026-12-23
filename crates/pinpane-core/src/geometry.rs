@@ -7,9 +7,49 @@ pub fn fit(width: f64, height: f64, max_width: f64, max_height: f64) -> (f64, f6
     (width * scale, height * scale)
 }
 
+/// Where a window at `x`,`y` (size `w`×`h`) moves to if an edge is within `threshold` of the
+/// same edge of `area`; same coordinate system for both. Snaps each axis on its own, so a window
+/// near a corner goes into the corner.
+pub fn snap(x: f64, y: f64, w: f64, h: f64, area: &crate::Rect, threshold: f64) -> (f64, f64) {
+    let axis = |pos: f64, size: f64, start: f64, len: f64| {
+        if (pos - start).abs() <= threshold {
+            start
+        } else if (pos + size - (start + len)).abs() <= threshold {
+            start + len - size
+        } else {
+            pos
+        }
+    };
+    (
+        axis(x, w, area.x, area.width),
+        axis(y, h, area.y, area.height),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::{fit, snap};
+
+    #[test]
+    fn snap_pulls_near_edges_only() {
+        let area = crate::Rect {
+            x: 0.0,
+            y: 25.0,
+            width: 1000.0,
+            height: 800.0,
+        };
+        assert_eq!(snap(12.0, 400.0, 200.0, 100.0, &area, 20.0), (0.0, 400.0)); // left
+        assert_eq!(
+            snap(785.0, 400.0, 200.0, 100.0, &area, 20.0),
+            (800.0, 400.0)
+        ); // right
+        assert_eq!(snap(790.0, 30.0, 200.0, 100.0, &area, 20.0), (800.0, 25.0)); // corner
+        assert_eq!(
+            snap(400.0, 400.0, 200.0, 100.0, &area, 20.0),
+            (400.0, 400.0)
+        ); // middle
+        assert_eq!(snap(-15.0, 400.0, 200.0, 100.0, &area, 20.0), (0.0, 400.0)); // past the edge
+    }
 
     #[test]
     fn fit_keeps_aspect_and_stays_inside_box() {

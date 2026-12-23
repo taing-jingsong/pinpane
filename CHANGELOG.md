@@ -11,6 +11,7 @@ All notable changes to Pinpane are listed here. The format follows
 - `pinpane set <ID> --opacity <0.1–1> --click-through on|off --crop X,Y,W,H|off`, and the same
   options on `pinpane open`. Cropping shows only part of the window; the floating window takes
   its shape.
+- Floating windows snap to a screen edge or corner when dropped within 20 points of it.
 
 ### Changed
 
