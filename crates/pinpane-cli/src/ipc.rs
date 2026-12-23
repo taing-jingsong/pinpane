@@ -65,6 +65,8 @@ pub struct DoctorReport {
     pub bundle: Option<PathBuf>,
     pub screen_recording: bool,
     pub accessibility: bool,
+    /// One line per hotkey, e.g. "⌃⌥⌘X close all floating windows: ok".
+    pub hotkeys: Vec<String>,
     /// Debug builds only.
     pub responsible_process: Option<String>,
 }

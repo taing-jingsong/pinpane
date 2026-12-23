@@ -30,7 +30,12 @@ pinpane start | stop            # background process (other commands start it wh
 pinpane panic                   # emergency stop: kill it right away, even if it hangs
 ```
 
-While Pinpane runs, a pin icon in the menu bar offers **Close All Floating Windows** and **Quit Pinpane**.
+While Pinpane runs, a pin icon in the menu bar offers **Close All Floating Windows** and **Quit Pinpane**, and two global hotkeys work in any app:
+
+- **⌃⌥⌘F** floats the window you're looking at.
+- **⌃⌥⌘X** closes every floating window.
+
+`pinpane doctor` shows whether each hotkey is registered or taken by another app.
 
 The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
 

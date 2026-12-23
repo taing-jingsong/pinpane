@@ -13,6 +13,8 @@ All notable changes to Pinpane are listed here. The format follows
 - `pinpane sessions [--json]` and `pinpane close <ID>|--all`.
 - Menu bar item with "Close All Floating Windows" and "Quit Pinpane".
 - `pinpane panic`: kills the background process without talking to it.
+- Global hotkeys: ⌃⌥⌘F floats the front window, ⌃⌥⌘X closes every floating window.
+  `pinpane doctor` reports whether each one is registered.
 - Exit code `5`: background process unreachable. Exit code `4` also covers unknown session IDs.
 
 ### Changed

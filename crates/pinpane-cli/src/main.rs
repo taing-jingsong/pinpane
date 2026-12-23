@@ -79,10 +79,10 @@ struct OpenArgs {
     #[arg(long)]
     first: bool,
     /// Maximum initial width, in points
-    #[arg(long, default_value_t = 480.0, value_parser = positive)]
+    #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
     width: f64,
     /// Maximum initial height, in points
-    #[arg(long, default_value_t = 480.0, value_parser = positive)]
+    #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
     height: f64,
 }
 
@@ -114,6 +114,9 @@ enum DebugCommand {
         args: Vec<String>,
     },
 }
+
+/// Default maximum size of a new floating window, in points (`open`, ⌃⌥⌘F).
+const DEFAULT_SIZE: f64 = 480.0;
 
 fn positive(s: &str) -> Result<f64, String> {
     match s.parse::<f64>() {
@@ -283,6 +286,9 @@ fn doctor() -> Result<(), Error> {
         "[{}] Accessibility     optional, experimental input only",
         mark(r.accessibility)
     );
+    for line in r.hotkeys {
+        println!("hotkey  {line}");
+    }
     if let Some(p) = r.responsible_process {
         println!("responsible process  {p}");
     }

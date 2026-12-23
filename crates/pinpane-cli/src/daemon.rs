@@ -12,13 +12,14 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBeep};
+use pinpane_core::macos::hotkeys::{self, Hotkey};
 use pinpane_core::macos::{self, menubar, overlay};
 use pinpane_core::{Error, Selector, WindowId};
 use serde_json::{Value, json};
@@ -32,6 +33,8 @@ thread_local! {
     static SESSIONS: RefCell<BTreeMap<u32, overlay::Panel>> = RefCell::default();
 }
 static NEXT_SESSION: AtomicU32 = AtomicU32::new(1);
+/// One line per hotkey from `hotkeys::register`, for `pinpane doctor`.
+static HOTKEY_STATUS: OnceLock<Vec<String>> = OnceLock::new();
 
 pub fn run() -> Result<(), Error> {
     let io = |what: &str, e: std::io::Error| Error::Platform(format!("{what}: {e}"));
@@ -70,6 +73,24 @@ pub fn run() -> Result<(), Error> {
             ("Quit Pinpane", quit),
         ],
     );
+    let hotkey_status = hotkeys::register(
+        mtm,
+        &[
+            Hotkey {
+                key: hotkeys::KEY_X,
+                modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
+                label: "⌃⌥⌘X close all floating windows:",
+                action: close_all,
+            },
+            Hotkey {
+                key: hotkeys::KEY_F,
+                modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
+                label: "⌃⌥⌘F float the front window:",
+                action: float_front,
+            },
+        ],
+    );
+    let _ = HOTKEY_STATUS.set(hotkey_status);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || serve(stream));
@@ -116,6 +137,17 @@ fn lock_path() -> PathBuf {
 fn close_all() {
     let all = SESSIONS.with_borrow_mut(std::mem::take);
     drop(all); // after the borrow: dropping closes the windows
+}
+
+/// Main thread. Beeps if there is no window to float or it cannot be captured.
+fn float_front() {
+    let size = crate::DEFAULT_SIZE;
+    if macos::front_window()
+        .and_then(|w| open(w.id, size, size))
+        .is_err()
+    {
+        NSBeep();
+    }
 }
 
 /// Main thread. Ends the process.
@@ -220,6 +252,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             bundle: ipc::bundle_path(),
             screen_recording: macos::screen_capture_allowed(),
             accessibility: macos::input::post_access(false),
+            hotkeys: HOTKEY_STATUS.get().cloned().unwrap_or_default(),
             #[cfg(debug_assertions)]
             responsible_process: Some(crate::debug::responsible_process()),
             #[cfg(not(debug_assertions))]

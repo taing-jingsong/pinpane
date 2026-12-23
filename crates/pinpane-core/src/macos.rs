@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub mod capture;
+pub mod hotkeys;
 pub mod input;
 pub mod menubar;
 pub mod overlay;
@@ -12,6 +13,13 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_foundation::NSError;
 use objc2_screen_capture_kit::{SCShareableContent, SCWindow};
+
+use objc2_app_kit::NSWorkspace;
+use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString};
+use objc2_core_graphics::{
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowLayer,
+    kCGWindowNumber, kCGWindowOwnerPID,
+};
 
 use crate::{Error, Rect, WindowId, WindowInfo};
 
@@ -44,6 +52,34 @@ pub fn list_windows(all: bool) -> Result<Vec<WindowInfo>, Error> {
             w.bounds.width >= 100.0 && w.bounds.height >= 100.0 && (!all || !w.title.is_empty())
         })
         .collect())
+}
+
+/// The frontmost app's frontmost window on the current desktop: what the user is looking at.
+pub fn front_window() -> Result<WindowInfo, Error> {
+    let pid = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+        .ok_or_else(|| Error::WindowNotFound("the frontmost app".into()))?;
+    let windows = list_windows(false)?;
+    // CoreGraphics lists on-screen windows front to back; ScreenCaptureKit's order is arbitrary.
+    let ordered = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )
+    .ok_or_else(|| Error::Platform("cannot read the window list".into()))?;
+    let number = |dict: &CFDictionary, key: &CFString| -> Option<i64> {
+        let value = unsafe { dict.value((key as *const CFString).cast()) };
+        let value = unsafe { value.cast::<CFNumber>().as_ref() }?;
+        let mut out = 0i64;
+        unsafe { value.value(CFNumberType::SInt64Type, (&raw mut out).cast()) }.then_some(out)
+    };
+    (0..ordered.count())
+        .filter_map(|i| unsafe { ordered.value_at_index(i).cast::<CFDictionary>().as_ref() })
+        .filter(|d| number(d, unsafe { kCGWindowOwnerPID }) == Some(pid.into()))
+        .filter(|d| number(d, unsafe { kCGWindowLayer }) == Some(0)) // normal windows only
+        .filter_map(|d| number(d, unsafe { kCGWindowNumber }))
+        .find_map(|id| windows.iter().find(|w| w.id.0 as i64 == id).cloned())
+        .ok_or_else(|| Error::WindowNotFound("a window of the frontmost app".into()))
 }
 
 /// Metadata for one window by ID, including windows on other Spaces.
