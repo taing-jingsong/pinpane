@@ -1533,7 +1533,7 @@ Repository status as of 2026-12-23 (after the first session):
 - ✅ `pinpane list` says how many windows are on other desktops.
 - Not done: the crop does not follow a source window resized later; snapping and bubble settings are fixed (no config); `sessions` shows only the bubble state, not opacity, click-through or crop.
 
-### Phase 5 progress (unreleased, 2026-12-23)
+### Phase 5 progress (v0.4.0, 2026-12-23)
 
 Spike E8 (`docs/feasibility.md`) replaced mouse forwarding with Accessibility actions.
 
@@ -1544,4 +1544,4 @@ Spike E8 (`docs/feasibility.md`) replaced mouse forwarding with Accessibility ac
 
 ### Next step
 
-Release v0.4.0 (same steps as v0.3.0), or keep going in Phase 5, or start Phase 6 (Windows). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Phase 5: spike E9 (press buttons through the picture with `AXUIElementCopyElementAtPosition` + `AXPress`). Then video mode: spikes E10 (covered or hidden browser windows stop drawing?), E11 (control `<video>` through Apple Events JavaScript), E12 (DRM capture), then auto-crop to the video and media controls. Phase 6 (Windows) after that. Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).

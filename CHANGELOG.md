@@ -6,6 +6,10 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+Floating windows start to talk back: jump to the source and scroll it from the picture.
+
 ### Added
 
 - Jump to source: double-click a floating window's picture to bring the real window to the front,
@@ -18,6 +22,14 @@ All notable changes to Pinpane are listed here. The format follows
 - A floating window, or bubble, whose source window closed stayed open while the source app kept
   running. Pinpane now closes it within about 2 seconds (about 30 seconds without Accessibility
   permission). A minimized source keeps its floating window.
+
+### Known limitations
+
+- Clicks do not reach the source app; scrolling works only in native Mac apps on a desktop that
+  is showing.
+- A crop does not follow the source window if it is resized later.
+- Snapping distance, bubble size and hotkeys are fixed; there is no config file yet.
+- After installing a new build, run `pinpane stop` so the old background process is replaced.
 
 ## [0.3.0] - 2026-12-23
 
@@ -97,7 +109,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/OWNER/pinpane/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/OWNER/pinpane/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OWNER/pinpane/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OWNER/pinpane/releases/tag/v0.1.0
