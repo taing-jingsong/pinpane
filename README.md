@@ -21,22 +21,22 @@ The first run asks for Screen Recording permission for **Pinpane**. Signing setu
 
 ```bash
 pinpane list                    # windows on this desktop (--all: every desktop, --json: JSON)
-pinpane open --app Safari       # float a live view; close the floating window to stop
+pinpane open --app Safari       # float a live view; prints its session ID and returns
 pinpane open --title "build log" --first
 pinpane open --window-id 12345 --width 640 --height 400
-pinpane start | stop             # background process (other commands start it when needed)
+pinpane sessions                # floating windows (--json: JSON)
+pinpane close 1                 # close one (--all: every one)
+pinpane start | stop            # background process (other commands start it when needed)
 ```
 
 The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
 
-**Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window not found · `5` background process unreachable.
+**Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window or session not found · `5` background process unreachable.
 
 ## Known limitations
 
 - macOS only; Windows is planned (plan §9).
 - Preview only: clicks and scrolls don't reach the source app (see [docs/feasibility.md](docs/feasibility.md), spike E5).
-- `pinpane open` runs until you close the floating window. Ctrl-C in the terminal doesn't close it.
-- Output from a command appears when it finishes, not live.
 - Protected content (e.g. DRM video) shows black, by design.
 
 ## License

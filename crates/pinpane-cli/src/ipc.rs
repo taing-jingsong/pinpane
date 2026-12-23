@@ -10,7 +10,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use pinpane_core::Error;
+use pinpane_core::{Error, WindowInfo};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,6 +26,47 @@ pub enum Command {
     Ping,
     /// Replies, then quits the daemon.
     Stop,
+    /// Replies `[WindowInfo]`.
+    List { all: bool },
+    /// Replies `SessionInfo`.
+    Open {
+        target: Target,
+        first: bool,
+        width: f64,
+        height: f64,
+    },
+    /// Replies `[SessionInfo]`.
+    Sessions,
+    /// Closes one session, or all with `None`. Replies `{"closed": <count>}`.
+    Close { id: Option<u32> },
+    /// Replies `DoctorReport`.
+    Doctor,
+}
+
+/// Which window to open.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    Id(u64),
+    App(String),
+    Title(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: u32,
+    pub window: WindowInfo,
+}
+
+/// Checks that only the app itself can make: permissions belong to the process asking.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DoctorReport {
+    pub pid: u32,
+    pub bundle: Option<PathBuf>,
+    pub screen_recording: bool,
+    pub accessibility: bool,
+    /// Debug builds only.
+    pub responsible_process: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,6 +101,20 @@ pub fn dir() -> PathBuf {
 
 pub fn socket_path() -> PathBuf {
     dir().join("pinpane.sock")
+}
+
+/// Path of the enclosing Pinpane.app, if this binary is inside one.
+pub fn bundle_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let bundle = exe.parent()?.parent()?.parent()?; // <bundle>/Contents/MacOS/pinpane
+    (bundle.extension()? == "app").then(|| bundle.to_path_buf())
+}
+
+/// Sends `command`, starting the daemon if needed, and decodes the reply.
+pub fn call<T: DeserializeOwned>(command: Command) -> Result<T, Error> {
+    serde_json::from_value(request(command, true)?).map_err(|e| {
+        Error::DaemonUnreachable(format!("unexpected reply ({e}); try `pinpane stop`"))
+    })
 }
 
 /// Sends `command` to the daemon and returns its reply. With `autostart`, starts the daemon
@@ -118,7 +174,7 @@ fn connect(autostart: bool) -> Result<UnixStream, Error> {
 
 /// Starts `Pinpane.app daemon` through LaunchServices, so its permissions are Pinpane's own.
 fn start_daemon() -> Result<(), Error> {
-    let bundle = crate::relaunch::bundle_path().ok_or_else(|| {
+    let bundle = bundle_path().ok_or_else(|| {
         Error::DaemonUnreachable(
             "this binary is not inside Pinpane.app, so it cannot start it. \
              Run target/macos/Pinpane.app/Contents/MacOS/pinpane instead"
@@ -149,6 +205,19 @@ mod tests {
     fn wire_format() {
         let req: Request = serde_json::from_str(r#"{"version":1,"command":"ping"}"#).unwrap();
         assert_eq!((req.version, req.command), (1, Command::Ping));
+        let req: Request = serde_json::from_str(
+            r#"{"version":1,"command":"open","target":{"app":"Safari"},"first":false,"width":400,"height":300}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req.command,
+            Command::Open {
+                target: Target::App("Safari".into()),
+                first: false,
+                width: 400.0,
+                height: 300.0
+            }
+        );
 
         let reply = Response {
             version: VERSION,

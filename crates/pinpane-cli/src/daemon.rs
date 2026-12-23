@@ -2,21 +2,35 @@
 //!
 //! The main thread runs the AppKit event loop (floating windows live there). A listener thread
 //! accepts connections on the socket from `ipc::socket_path()`, one thread per connection.
+//! Sessions (floating windows) are only touched on the main thread, through `on_main`.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-use pinpane_core::Error;
+use pinpane_core::macos::{self, overlay};
+use pinpane_core::{Error, Selector, WindowId};
 use serde_json::{Value, json};
 
-use crate::ipc::{self, Command, MAX_LINE, Request, Response, VERSION};
+use crate::ipc::{
+    self, Command, DoctorReport, MAX_LINE, Request, Response, SessionInfo, Target, VERSION,
+};
+
+thread_local! {
+    /// Main thread only. Dropping a Panel closes its floating window.
+    static SESSIONS: RefCell<BTreeMap<u32, overlay::Panel>> = RefCell::default();
+}
+static NEXT_SESSION: AtomicU32 = AtomicU32::new(1);
 
 pub fn run() -> Result<(), Error> {
     let io = |what: &str, e: std::io::Error| Error::Platform(format!("{what}: {e}"));
@@ -36,14 +50,15 @@ pub fn run() -> Result<(), Error> {
     let listener = UnixListener::bind(&path).map_err(|e| io("cannot create the socket", e))?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
         .map_err(|e| io("cannot restrict the socket", e))?;
+
+    let app = NSApplication::sharedApplication(mtm);
+    // Accessory: no Dock icon or menu bar, and Pinpane never becomes the active app by itself.
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || serve(stream));
         }
     });
-
-    let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let _lock = lock;
     app.run(); // ends the process through terminate
     Ok(())
@@ -100,10 +115,107 @@ fn parse(line: &str) -> Result<Command, Error> {
         .map_err(bad)
 }
 
+/// Runs on a connection thread; window work goes to the main thread.
 fn handle(command: Command) -> Result<Value, Error> {
     match command {
         Command::Ping | Command::Stop => Ok(json!({ "pid": std::process::id() })),
+        Command::List { all } => to_json(macos::list_windows(all)?),
+        Command::Open {
+            target,
+            first,
+            width,
+            height,
+        } => {
+            // The CLI checks this too; NaN or tiny sizes would make a broken window.
+            if !(width >= 50.0 && height >= 50.0) {
+                return Err(Error::Platform(
+                    "width and height must be at least 50".into(),
+                ));
+            }
+            let id = match target {
+                Target::Id(id) => WindowId(id),
+                Target::App(app) => find(&Selector::App(app), first)?,
+                Target::Title(title) => find(&Selector::Title(title), first)?,
+            };
+            to_json(on_main(move || open(id, width, height))?)
+        }
+        Command::Sessions => to_json(on_main(|| {
+            SESSIONS.with_borrow(|s| {
+                s.iter()
+                    .map(|(&id, panel)| SessionInfo {
+                        id,
+                        window: panel.source.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })),
+        Command::Close { id } => {
+            let closed = on_main(move || {
+                // Take the panels out first: they close when dropped, after the borrow ends.
+                let closed = SESSIONS.with_borrow_mut(|s| match id {
+                    None => Ok(std::mem::take(s)),
+                    Some(id) => s
+                        .remove(&id)
+                        .map(|p| BTreeMap::from([(id, p)]))
+                        .ok_or(Error::SessionNotFound(id)),
+                });
+                closed.map(|c| c.len())
+            })?;
+            Ok(json!({ "closed": closed }))
+        }
+        Command::Doctor => to_json(DoctorReport {
+            pid: std::process::id(),
+            bundle: ipc::bundle_path(),
+            screen_recording: macos::screen_capture_allowed(),
+            accessibility: macos::input::post_access(false),
+            #[cfg(debug_assertions)]
+            responsible_process: Some(crate::debug::responsible_process()),
+            #[cfg(not(debug_assertions))]
+            responsible_process: None,
+        }),
     }
+}
+
+fn to_json(value: impl serde::Serialize) -> Result<Value, Error> {
+    Ok(serde_json::to_value(value).expect("plain data serializes"))
+}
+
+/// Main thread: opens a floating window and keeps it as a new session.
+fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
+    let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+    // The user closed the window, or the source window closed: end the session. Deferred,
+    // because this can run inside the window's close notification.
+    let on_close: overlay::OnClose = Arc::new(move |_| {
+        DispatchQueue::main().exec_async(move || {
+            let panel = SESSIONS.with_borrow_mut(|s| s.remove(&session));
+            drop(panel);
+        });
+    });
+    let panel = overlay::open_panel(id, width, height, on_close)?;
+    let window = panel.source.clone();
+    SESSIONS.with_borrow_mut(|s| s.insert(session, panel));
+    Ok(SessionInfo {
+        id: session,
+        window,
+    })
+}
+
+/// Finds a window on the current desktop first, then on other desktops: started from a
+/// fullscreen terminal, the window you want is usually on another Space.
+fn find(selector: &Selector, first: bool) -> Result<WindowId, Error> {
+    match pinpane_core::select(&macos::list_windows(false)?, selector, first) {
+        Err(Error::WindowNotFound(_)) => {
+            pinpane_core::select(&macos::list_windows(true)?, selector, first).map(|w| w.id)
+        }
+        other => other.map(|w| w.id),
+    }
+}
+
+/// Runs `work` on the main thread and waits for its result.
+fn on_main<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    let mut out = None;
+    DispatchQueue::main().exec_sync(|| out = Some(work()));
+    out.expect("exec_sync runs the closure before returning")
 }
 
 /// The socket's folder is private already; this also refuses other users' processes (plan §18).

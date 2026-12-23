@@ -10,8 +10,14 @@ All notable changes to Pinpane are listed here. The format follows
 
 - Background process: `pinpane start` and `pinpane stop`. It runs inside Pinpane.app and listens
   on a Unix socket only the current user can reach.
-- Exit code `5`: background process unreachable.
+- `pinpane sessions [--json]` and `pinpane close <ID>|--all`.
+- Exit code `5`: background process unreachable. Exit code `4` also covers unknown session IDs.
 
+### Changed
+
+- Commands run in the background process, so `pinpane open` returns right away with a session
+  ID, and output is printed live. This fixes the two known limitations of 0.1.0.
+- The floating window closing, or its source window closing, ends that session only.
 ## [0.1.0] - 2026-12-23
 
 First preview release: float a live view of any window on macOS 14+.

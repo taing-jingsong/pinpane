@@ -9,9 +9,9 @@ Rust CLI + macOS app that floats a live, always-on-top view of any window. Plan 
 - `crates/pinpane-core`: platform-independent types (`window.rs`, `geometry.rs`) and the macOS
   backend under `src/macos/` (`capture.rs` ScreenCaptureKit, `overlay.rs` NSPanel, `input.rs`
   experimental input). Uses objc2 0.6 / objc2-* 0.3 bindings.
-- `crates/pinpane-cli`: the `pinpane` binary (clap). `relaunch.rs` reruns it through `Pinpane.app`;
-  `daemon.rs` is the background process (Unix socket, JSON lines), `ipc.rs` its protocol and
-  client; `debug.rs` holds the Phase 0 spike commands (`pinpane debug capture|poke`, hidden).
+- `crates/pinpane-cli`: the `pinpane` binary (clap). Commands run in the background process,
+  `daemon.rs` (`Pinpane.app daemon`, Unix socket, JSON lines, sessions); `ipc.rs` is the protocol
+  and client, which starts the daemon on demand. `debug.rs` holds the Phase 0 spike commands (`pinpane debug capture|poke`, hidden).
 - `scripts/bundle-macos.sh`: builds, bundles and signs `target/macos/Pinpane.app`.
 - `tests/fixtures/e5-input.html`: page that counts received input events (spike E5).
 
@@ -20,8 +20,9 @@ Rust CLI + macOS app that floats a live, always-on-top view of any window. Plan 
 ```bash
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 scripts/bundle-macos.sh                 # build + sign the app (needed after code changes)
-scripts/bundle-macos.sh --run list      # run a pinpane command inside the app
-target/macos/Pinpane.app/Contents/MacOS/pinpane list   # same, via the CLI's self-relaunch
+target/macos/Pinpane.app/Contents/MacOS/pinpane list   # CLI → daemon (started on demand)
+target/macos/Pinpane.app/Contents/MacOS/pinpane stop   # after rebuilding: the old daemon keeps running
+scripts/bundle-macos.sh --run debug capture <ID>        # debug commands run in-process: use --run
 ```
 
 ## macOS gotchas (each cost real debugging time)

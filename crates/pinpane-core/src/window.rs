@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 
 /// Opaque platform window ID (CGWindowID on macOS, HWND on Windows).
 /// IDs can be reused after a window closes: check `process_id` too before acting on one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WindowId(pub u64);
 
 /// Rectangle in logical units: points on macOS, DIPs on Windows. Never pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -19,7 +19,7 @@ pub struct Rect {
     pub height: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowInfo {
     pub id: WindowId,
     pub title: String,
@@ -40,6 +40,8 @@ pub enum Error {
     WindowClosed,
     /// Several windows match; one line per match.
     AmbiguousWindow(Vec<String>),
+    /// No floating window has this session ID.
+    SessionNotFound(u32),
     /// The CLI cannot reach or start the background process; the string says why.
     DaemonUnreachable(String),
     Platform(String),
@@ -63,6 +65,9 @@ impl fmt::Display for Error {
                 matches.len(),
                 matches.join("\n  ")
             ),
+            Error::SessionNotFound(id) => {
+                write!(f, "no session {id}. Run `pinpane sessions` to see them")
+            }
             Error::DaemonUnreachable(why) => {
                 write!(f, "cannot reach Pinpane's background process: {why}")
             }

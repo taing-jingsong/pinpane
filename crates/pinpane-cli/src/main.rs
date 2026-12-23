@@ -1,4 +1,7 @@
 //! Pinpane command-line interface (plan §12).
+//!
+//! Commands that need macOS permissions run in the background process (`daemon.rs`), which is
+//! Pinpane.app itself, so the permissions are Pinpane's and not the terminal's (plan §8.5).
 
 #[cfg(target_os = "macos")]
 mod daemon;
@@ -6,14 +9,11 @@ mod daemon;
 mod debug;
 #[cfg(target_os = "macos")]
 mod ipc;
-#[cfg(target_os = "macos")]
-mod relaunch;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use pinpane_core::{Error, Selector, WindowId};
+use pinpane_core::Error;
 
 #[derive(Parser)]
 #[command(
@@ -24,9 +24,6 @@ use pinpane_core::{Error, Selector, WindowId};
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// Internal: where the relaunched app reports its exit code (see relaunch.rs).
-    #[arg(long, hide = true, global = true)]
-    status_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -42,16 +39,32 @@ enum Command {
     },
     /// Float a live view of a window, until you close it or the window closes
     Open(OpenArgs),
+    /// List floating windows (sessions)
+    Sessions {
+        /// Print JSON instead of a table
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a floating window
+    Close {
+        /// Session ID, from `pinpane sessions`
+        #[arg(required_unless_present = "all")]
+        id: Option<u32>,
+        /// Close every floating window
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
     /// Check permissions and setup
     Doctor,
     /// Start the background process (other commands start it when needed)
     Start,
-    /// Stop the background process
+    /// Stop the background process and close every floating window
     Stop,
     /// Internal: run as the background process, inside Pinpane.app (see daemon.rs)
     #[command(hide = true)]
     Daemon,
-    /// Developer experiments from Phase 0 (plan §21)
+    /// Developer experiments from Phase 0 (plan §21). They run in this process, so for capture
+    /// permission run them inside the app: `scripts/bundle-macos.sh --run debug ...`
     #[command(hide = true, subcommand)]
     Debug(DebugCommand),
 }
@@ -111,53 +124,35 @@ fn positive(s: &str) -> Result<f64, String> {
 fn exit_code(err: &Error) -> u8 {
     match err {
         Error::PermissionDenied => 3,
-        Error::WindowNotFound(_) => 4,
+        Error::WindowNotFound(_) | Error::SessionNotFound(_) => 4,
         Error::DaemonUnreachable(_) => 5,
         _ => 1,
     }
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-
-    // Commands that only talk to the daemon need no permissions, so they run right here.
-    let local = matches!(cli.command, Command::Start | Command::Stop);
-    #[cfg(target_os = "macos")]
-    if !local && let Some(code) = relaunch::through_app_if_needed(cli.status_file.as_deref()) {
-        return ExitCode::from(code);
-    }
-
-    match run(cli.command) {
-        Ok(()) => {
-            #[cfg(target_os = "macos")]
-            relaunch::set_status(0);
-            ExitCode::SUCCESS
-        }
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
             if matches!(err, Error::PermissionDenied) {
                 eprintln!("Run `pinpane doctor` for details.");
             }
-            let code = exit_code(&err);
-            #[cfg(target_os = "macos")]
-            relaunch::set_status(code);
-            ExitCode::from(code)
+            ExitCode::from(exit_code(&err))
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 fn run(command: Command) -> Result<(), Error> {
-    use pinpane_core::macos;
+    use ipc::{Command as Ipc, SessionInfo, Target};
+    use pinpane_core::{WindowId, WindowInfo};
 
     match command {
         Command::List { json, all } => {
-            let windows = macos::list_windows(all)?;
+            let windows: Vec<WindowInfo> = ipc::call(Ipc::List { all })?;
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&windows).expect("plain data serializes")
-                );
+                print_json(&windows);
             } else {
                 println!(
                     "{:>8}  {:>7}  {:>11}  {:<20}  TITLE",
@@ -174,23 +169,61 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Open(args) => {
-            let id = match (args.source.window_id, args.source.app, args.source.title) {
-                (Some(id), _, _) => WindowId(id),
-                (_, Some(app), _) => find(&Selector::App(app), args.first)?,
-                (_, _, Some(title)) => find(&Selector::Title(title), args.first)?,
+            let target = match (args.source.window_id, args.source.app, args.source.title) {
+                (Some(id), _, _) => Target::Id(id),
+                (_, Some(app), _) => Target::App(app),
+                (_, _, Some(title)) => Target::Title(title),
                 _ => unreachable!("clap requires one source"),
             };
-            // Closing the window ends the app via NSApplication's terminate: report success then.
-            relaunch::set_status(0);
-            macos::overlay::float(id, args.width, args.height)
+            let s: SessionInfo = ipc::call(Ipc::Open {
+                target,
+                first: args.first,
+                width: args.width,
+                height: args.height,
+            })?;
+            println!(
+                "Session {}: {} — {}. Close it with `pinpane close {}`.",
+                s.id, s.window.app_name, s.window.title, s.id
+            );
+            Ok(())
+        }
+        Command::Sessions { json } => {
+            let sessions: Vec<SessionInfo> = ipc::call(Ipc::Sessions)?;
+            if json {
+                print_json(&sessions);
+            } else if sessions.is_empty() {
+                println!("No floating windows.");
+            } else {
+                println!("{:>4}  {:>8}  {:<20}  TITLE", "ID", "WINDOW", "APP");
+                for s in sessions {
+                    let WindowInfo {
+                        id: WindowId(window),
+                        app_name,
+                        title,
+                        ..
+                    } = s.window;
+                    println!("{:>4}  {window:>8}  {app_name:<20}  {title}", s.id);
+                }
+            }
+            Ok(())
+        }
+        Command::Close { id, all } => {
+            let reply: serde_json::Value = ipc::call(Ipc::Close {
+                id: if all { None } else { id },
+            })?;
+            match reply["closed"].as_u64().unwrap_or(0) {
+                1 => println!("Closed 1 floating window."),
+                n => println!("Closed {n} floating windows."),
+            }
+            Ok(())
         }
         Command::Doctor => doctor(),
         Command::Start => {
-            let reply = ipc::request(ipc::Command::Ping, true)?;
+            let reply: serde_json::Value = ipc::call(Ipc::Ping)?;
             println!("Pinpane is running (pid {}).", reply["pid"]);
             Ok(())
         }
-        Command::Stop => match ipc::request(ipc::Command::Stop, false) {
+        Command::Stop => match ipc::request(Ipc::Stop, false) {
             Ok(reply) => {
                 println!("Stopped Pinpane (pid {}).", reply["pid"]);
                 Ok(())
@@ -209,49 +242,42 @@ fn run(command: Command) -> Result<(), Error> {
     }
 }
 
-/// Finds a window on the current desktop first, then on other desktops: started from a
-/// fullscreen terminal, the window you want is usually on another Space.
 #[cfg(target_os = "macos")]
-fn find(selector: &Selector, first: bool) -> Result<WindowId, Error> {
-    use pinpane_core::macos::list_windows;
-    match pinpane_core::select(&list_windows(false)?, selector, first) {
-        Err(Error::WindowNotFound(_)) => {
-            pinpane_core::select(&list_windows(true)?, selector, first).map(|w| w.id)
-        }
-        other => other.map(|w| w.id),
-    }
+fn print_json(value: &impl serde::Serialize) {
+    let json = serde_json::to_string_pretty(value).expect("plain data serializes");
+    println!("{json}");
 }
 
 #[cfg(target_os = "macos")]
 fn doctor() -> Result<(), Error> {
-    use pinpane_core::macos;
-
     let mark = |ok: bool| if ok { "ok     " } else { "MISSING" };
     let version = std::process::Command::new("sw_vers")
         .arg("-productVersion")
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    let screen = macos::screen_capture_allowed();
     println!("macOS             {version}");
+    let r: ipc::DoctorReport = ipc::call(ipc::Command::Doctor)?;
     println!(
-        "running as        {}",
-        relaunch::bundle_path().map_or(
+        "background        pid {}, {}",
+        r.pid,
+        r.bundle.map_or(
             "bare binary (permissions belong to the launching app)".into(),
             |p| p.display().to_string()
         )
     );
     println!(
         "[{}] Screen Recording  required: System Settings → Privacy & Security → Screen & System Audio Recording",
-        mark(screen)
+        mark(r.screen_recording)
     );
     println!(
         "[{}] Accessibility     optional, experimental input only",
-        mark(macos::input::post_access(false))
+        mark(r.accessibility)
     );
-    #[cfg(debug_assertions)]
-    println!("responsible process  {}", debug::responsible_process());
-    if screen {
+    if let Some(p) = r.responsible_process {
+        println!("responsible process  {p}");
+    }
+    if r.screen_recording {
         Ok(())
     } else {
         Err(Error::PermissionDenied)
