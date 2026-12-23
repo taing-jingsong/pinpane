@@ -10,11 +10,14 @@ All notable changes to Pinpane are listed here. The format follows
 
 - Jump to source: double-click a floating window's picture to bring the real window to the front,
   switching desktops if needed. Needs Accessibility permission; `pinpane doctor` shows it.
+- Scroll-through: scrolling over a floating window scrolls the source window, in native Mac apps
+  (not web pages, Chrome or Electron apps), when the source is on a desktop that is showing.
 
 ### Fixed
 
 - A floating window, or bubble, whose source window closed stayed open while the source app kept
-  running. Pinpane now checks once a second and closes it.
+  running. Pinpane now closes it within about 2 seconds (about 30 seconds without Accessibility
+  permission). A minimized source keeps its floating window.
 
 ## [0.3.0] - 2026-12-23
 

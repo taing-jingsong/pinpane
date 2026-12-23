@@ -3,7 +3,9 @@
 use std::cell::{Cell, OnceCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -21,7 +23,7 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::kCAGravityResizeAspect;
 
-use super::capture;
+use super::{ax, capture};
 use crate::{Error, Rect, WindowId, WindowInfo};
 
 /// Runs on the main thread when a floating window ends: `None` when the user closed it,
@@ -31,10 +33,12 @@ pub type OnClose = Arc<dyn Fn(Option<Error>) + Send + Sync>;
 
 /// Runs when a window subclass below is clicked; set once, after the session exists.
 type Action = OnceCell<Box<dyn Fn()>>;
+type EventAction = OnceCell<Box<dyn Fn(&NSEvent)>>;
 
 struct PanelActions {
     minimize: Action,
     double_click: Action,
+    scroll: EventAction,
 }
 
 define_class!(
@@ -64,12 +68,19 @@ define_class!(
                 self.contentView()
                     .is_some_and(|v| event.locationInWindow().y < v.frame().size.height)
             };
-            if event.r#type() == NSEventType::LeftMouseDown
-                && event.clickCount() == 2
-                && on_picture()
-                && let Some(action) = self.ivars().double_click.get()
-            {
-                action();
+            let actions = self.ivars();
+            match event.r#type() {
+                NSEventType::LeftMouseDown if event.clickCount() == 2 && on_picture() => {
+                    if let Some(action) = actions.double_click.get() {
+                        action();
+                    }
+                }
+                NSEventType::ScrollWheel if on_picture() => {
+                    if let Some(action) = actions.scroll.get() {
+                        action(event);
+                    }
+                }
+                _ => {}
             }
             unsafe { msg_send![super(self), sendEvent: event] }
         }
@@ -140,6 +151,84 @@ define_class!(
     }
 );
 
+/// Points per line, for mouse wheels that report lines instead of points.
+const LINE: f64 = 10.0;
+/// Scroll events closer together than this belong to one gesture, which reuses its target.
+const GESTURE: Duration = Duration::from_millis(300);
+
+/// Work for a panel's scroll thread, which makes the Accessibility calls: an app on another
+/// desktop answers slowly (macOS throttles it), and waiting would freeze the floating window.
+enum ScrollMsg {
+    /// A new gesture at (u, v), fractions of the picture from its top-left corner.
+    Start {
+        u: f64,
+        v: f64,
+        crop: Option<Rect>,
+        view_width: f64,
+    },
+    /// Points of picture to scroll, as a scroll wheel's delta.
+    Delta(f64),
+}
+
+/// Finds the scroll area under (u, v) of the picture, with source points per picture point.
+fn scroll_target(
+    id: WindowId,
+    u: f64,
+    v: f64,
+    crop: Option<Rect>,
+    view_width: f64,
+) -> Option<(ax::ScrollTarget, f64)> {
+    let w = super::window_info(id).ok()?;
+    let b = w.bounds;
+    let c = crop.unwrap_or(Rect {
+        x: 0.0,
+        y: 0.0,
+        width: b.width,
+        height: b.height,
+    });
+    let (fx, fy) = (
+        (c.x + u * c.width) / b.width,
+        (c.y + v * c.height) / b.height,
+    );
+    let target = ax::ScrollTarget::at(&w, fx, fy).ok()?;
+    Some((target, c.width / view_width))
+}
+
+/// Starts the scroll thread; it ends when the sender is dropped.
+fn scroll_thread(id: WindowId) -> mpsc::Sender<ScrollMsg> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut target: Option<(ax::ScrollTarget, f64)> = None;
+        let apply = |target: &mut Option<(ax::ScrollTarget, f64)>, dy: f64| {
+            if let Some((t, scale)) = target
+                && dy != 0.0
+            {
+                let _ = t.scroll(dy * *scale);
+            }
+        };
+        while let Ok(first) = rx.recv() {
+            // Everything that piled up while the app was slow becomes one call.
+            let mut dy = 0.0;
+            for msg in std::iter::once(first).chain(rx.try_iter()) {
+                match msg {
+                    ScrollMsg::Start {
+                        u,
+                        v,
+                        crop,
+                        view_width,
+                    } => {
+                        apply(&mut target, std::mem::take(&mut dy));
+                        target = scroll_target(id, u, v, crop, view_width);
+                    }
+                    ScrollMsg::Delta(d) => dy += d,
+                }
+            }
+            apply(&mut target, dy);
+        }
+    });
+    tx
+}
+
 /// Bubble size, in points.
 const BUBBLE: f64 = 56.0;
 
@@ -150,6 +239,15 @@ struct Inner {
     capture: capture::Capture,
     bubbled: Cell<bool>,
     on_close: OnClose,
+    crop: Cell<Option<Rect>>,
+    /// When the last scroll event came, to tell gestures apart.
+    last_scroll: Cell<Option<Instant>>,
+    scroller: mpsc::Sender<ScrollMsg>,
+    source: WindowInfo,
+    /// Capture callbacks counted at the last watchdog check.
+    callbacks: Cell<u64>,
+    /// Watchdog checks in a row that found the source gone.
+    gone: Cell<u8>,
 }
 
 impl Inner {
@@ -181,6 +279,56 @@ impl Inner {
         }
         self.bubbled.set(on);
         Ok(())
+    }
+
+    /// Whether the source window closed while its app runs: ScreenCaptureKit doesn't say so.
+    /// Checked once a second.
+    fn source_gone(&self) -> bool {
+        // A live window delivers ~30 callbacks a second even when idle or on another desktop;
+        // closed and minimized windows deliver none, and a bubble's capture is paused.
+        let calls = self.capture.stats.callbacks.load(Ordering::Relaxed);
+        if calls != self.callbacks.replace(calls) && !self.bubbled.get() {
+            return false;
+        }
+        match super::window_bounds(self.source.id) {
+            Ok(None) => true,
+            // Never drew (a background tab): the app can't tell it from a closed window either.
+            Ok(Some(_)) if self.capture.stats.frames.load(Ordering::Relaxed) == 0 => false,
+            // Listed: minimized, or closed in the last ~30 s. Only the app can tell.
+            Ok(Some(bounds)) => {
+                let window = WindowInfo {
+                    bounds,
+                    ..self.source.clone()
+                };
+                ax::has_window(&window) == Some(false)
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Scrolls the source's scroll area under the pointer (F12, native apps only).
+    fn scroll(&self, event: &NSEvent) {
+        let Some(view) = self.panel.contentView() else {
+            return;
+        };
+        let size = view.frame().size;
+        let mut dy = event.scrollingDeltaY();
+        if !event.hasPreciseScrollingDeltas() {
+            dy *= LINE;
+        }
+        let now = Instant::now();
+        // Looking up the scroll area costs many Accessibility calls: once per gesture.
+        if !matches!(self.last_scroll.replace(Some(now)), Some(last) if now - last < GESTURE) {
+            let p = event.locationInWindow();
+            let _ = self.scroller.send(ScrollMsg::Start {
+                // AppKit's y axis points up.
+                u: p.x / size.width,
+                v: 1.0 - p.y / size.height,
+                crop: self.crop.get(),
+                view_width: size.width,
+            });
+        }
+        let _ = self.scroller.send(ScrollMsg::Delta(dy));
     }
 
     /// For the window callbacks, which have no one to report an error to.
@@ -236,6 +384,7 @@ impl Panel {
     /// with `None`. The window takes the new shape and keeps its longer side.
     pub fn set_crop(&self, crop: Option<Rect>) -> Result<(), Error> {
         let (w, h) = self.inner.capture.set_crop(crop)?;
+        self.inner.crop.set(crop);
         let panel = &self.inner.panel;
         let now = panel.contentRectForFrameRect(panel.frame()).size;
         let side = now.width.max(now.height);
@@ -274,6 +423,7 @@ pub fn open_panel(
     let panel = FloatingPanel::alloc(mtm).set_ivars(PanelActions {
         minimize: OnceCell::new(),
         double_click: OnceCell::new(),
+        scroll: OnceCell::new(),
     });
     let panel: Retained<FloatingPanel> = unsafe {
         msg_send![super(panel), initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), size),
@@ -345,32 +495,54 @@ pub fn open_panel(
             ),
         ]
     };
-    // ScreenCaptureKit keeps capturing a closed window while its app runs, and capture is paused
-    // in a bubble: check for the window once a second instead.
-    let gone = {
-        let on_close = on_close.clone();
-        RcBlock::new(move |timer: NonNull<NSTimer>| {
-            if !super::window_exists(id) {
-                unsafe { timer.as_ref() }.invalidate();
-                on_close(Some(Error::WindowClosed));
-            }
-        })
-    };
-    let watchdog =
-        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, true, &gone) };
     let inner = Rc::new(Inner {
         panel,
         bubble,
         capture,
         bubbled: Cell::new(false),
         on_close,
+        crop: Cell::new(None),
+        last_scroll: Cell::new(None),
+        scroller: scroll_thread(id),
+        source: source.clone(),
+        callbacks: Cell::new(0),
+        gone: Cell::new(0),
     });
+    let weak = Rc::downgrade(&inner);
+    let check = RcBlock::new(move |timer: NonNull<NSTimer>| {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        // Twice in a row: mid-animation (minimizing) the window's frame matches nothing.
+        let gone = if inner.source_gone() {
+            inner.gone.get() + 1
+        } else {
+            0
+        };
+        inner.gone.set(gone);
+        if gone >= 2 {
+            unsafe { timer.as_ref() }.invalidate();
+            (inner.on_close)(Some(Error::WindowClosed));
+        }
+    });
+    let watchdog =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, true, &check) };
     let weak = Rc::downgrade(&inner);
     let _ = inner
         .panel
         .ivars()
         .minimize
         .set(Box::new(move || Inner::toggle(&weak, true)));
+    let weak = Rc::downgrade(&inner);
+    let _ = inner
+        .panel
+        .ivars()
+        .scroll
+        .set(Box::new(move |event: &NSEvent| {
+            if let Some(inner) = weak.upgrade() {
+                inner.scroll(event);
+            }
+        }));
     let _ = inner.panel.ivars().double_click.set(Box::new(move || {
         // Look the window up again: it may have moved since the panel opened.
         // shortcut: blocks the main thread until the app answers (AX timeout ~6 s if it hangs);

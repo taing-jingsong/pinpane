@@ -16,10 +16,10 @@ use objc2_foundation::NSError;
 use objc2_screen_capture_kit::{SCShareableContent, SCWindow};
 
 use objc2_app_kit::NSWorkspace;
-use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString, CGRect};
 use objc2_core_graphics::{
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowLayer,
-    kCGWindowNumber, kCGWindowOwnerPID,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
 use crate::{Error, Rect, WindowId, WindowInfo};
@@ -56,10 +56,36 @@ pub fn list_windows(all: bool) -> Result<Vec<WindowInfo>, Error> {
 }
 
 /// The frontmost app's frontmost window on the current desktop: what the user is looking at.
-/// Whether the window still exists, on any desktop.
-pub fn window_exists(id: WindowId) -> bool {
-    CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0 as u32)
-        .is_some_and(|list| list.count() > 0)
+/// A number from a CoreGraphics window description.
+fn number(dict: &CFDictionary, key: &CFString) -> Option<i64> {
+    let value = unsafe { dict.value((key as *const CFString).cast()) };
+    let value = unsafe { value.cast::<CFNumber>().as_ref() }?;
+    let mut out = 0i64;
+    unsafe { value.value(CFNumberType::SInt64Type, (&raw mut out).cast()) }.then_some(out)
+}
+
+/// The window's bounds if the window server still lists it, on any desktop. A closed window
+/// stays listed for up to ~30 s, looking like a minimized one (spike E8 follow-up).
+pub fn window_bounds(id: WindowId) -> Result<Option<Rect>, Error> {
+    // Not OptionIncludingWindow: it leaves out windows on other desktops.
+    let all = CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, kCGNullWindowID)
+        .ok_or_else(|| Error::Platform("cannot read the window list".into()))?;
+    let found = (0..all.count())
+        .filter_map(|i| unsafe { all.value_at_index(i).cast::<CFDictionary>().as_ref() })
+        .find(|d| number(d, unsafe { kCGWindowNumber }) == Some(id.0 as i64));
+    Ok(found.map(|d| {
+        let bounds = unsafe { d.value((kCGWindowBounds as *const CFString).cast()) };
+        let mut r = CGRect::default();
+        unsafe {
+            CGRectMakeWithDictionaryRepresentation(bounds.cast::<CFDictionary>().as_ref(), &mut r)
+        };
+        Rect {
+            x: r.origin.x,
+            y: r.origin.y,
+            width: r.size.width,
+            height: r.size.height,
+        }
+    }))
 }
 
 pub fn front_window() -> Result<WindowInfo, Error> {
@@ -74,12 +100,6 @@ pub fn front_window() -> Result<WindowInfo, Error> {
         kCGNullWindowID,
     )
     .ok_or_else(|| Error::Platform("cannot read the window list".into()))?;
-    let number = |dict: &CFDictionary, key: &CFString| -> Option<i64> {
-        let value = unsafe { dict.value((key as *const CFString).cast()) };
-        let value = unsafe { value.cast::<CFNumber>().as_ref() }?;
-        let mut out = 0i64;
-        unsafe { value.value(CFNumberType::SInt64Type, (&raw mut out).cast()) }.then_some(out)
-    };
     (0..ordered.count())
         .filter_map(|i| unsafe { ordered.value_at_index(i).cast::<CFDictionary>().as_ref() })
         .filter(|d| number(d, unsafe { kCGWindowOwnerPID }) == Some(pid.into()))

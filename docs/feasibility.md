@@ -109,3 +109,30 @@ Environment: macOS 26.5.2, 2026-12-23. Pinpane has Accessibility permission. Tar
 5. **"Jump to source" works:** the window is matched by frame (no private window-ID API needed), then raised. Note: `frontmostApplication` read in a process without an event loop stays stale, so the tool's "after" line is wrong; the user confirmed the switch.
 
 **Proposed scope (user to decide):** Phase 5 = jump to source (all apps) and Accessibility scrolling for native apps that expose it. Clicks inside the floating window and anything inside web content stay out of scope.
+
+### Follow-up: noticing that a source window closed (2026-12-23)
+
+ScreenCaptureKit does not stop the stream when one window closes while its app keeps running
+(it does when the app quits). Measured on TextEdit, macOS 26:
+
+| Signal | Live, other desktop | Minimized | Closed |
+|---|---|---|---|
+| Capture callbacks (idle frames included) | ~30/s | 0 | 0 |
+| Listed by `CGWindowListCopyWindowInfo(OptionAll)` and `SCShareableContent` | yes | yes | yes, for ~30 s |
+| `OptionIncludingWindow` for that ID | **no** (on-screen windows only) | no | no |
+| App's `AXWindows` contains it | yes | yes | no |
+
+Pinpane checks once a second: callbacks still arriving → alive; otherwise gone if the window server
+no longer lists it, or if Accessibility shows the app no longer has it (two checks in a row, since a
+minimizing window matches no frame mid-animation). Background tabs (Ghostty) never deliver a frame
+and are missing from `AXWindows` too, so windows that never drew are not judged by Accessibility.
+
+### Follow-up: scrolling a source on another desktop (2026-12-23)
+
+- `AXWindows` lists only an app's windows on the desktops shown right now: with the TextEdit
+  window on another desktop, TextEdit reported `[]`, so scroll-through cannot find its scroll area.
+  No public API reaches windows on other desktops; window managers use a private one. Scrolling a
+  source on another display's visible desktop is not affected.
+- Accessibility calls to an app whose windows are all hidden can be slow (macOS throttles it).
+  Each floating window makes its scroll calls on its own thread and sums the steps that pile up,
+  so a slow app no longer freezes Pinpane.

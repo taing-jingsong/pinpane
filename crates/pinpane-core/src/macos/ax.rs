@@ -210,6 +210,23 @@ fn check(err: AXError, what: &str) -> Result<(), Error> {
     }
 }
 
+/// Whether the window's app still has it, minimized or not; `None` without Accessibility
+/// permission (never asks). Tells a closed window from a minimized one, which the window server
+/// can't.
+pub fn has_window(window: &WindowInfo) -> Option<bool> {
+    if !super::input::post_access(false) {
+        return None;
+    }
+    let app = owned(unsafe { AXUIElementCreateApplication(window.process_id as i32) })?;
+    // Some apps expose no windows at all (Ghostty): then it can't tell. This also covers an app's
+    // last window closing.
+    let windows = attr(&app, "AXWindows")?.downcast::<CFArray>().ok()?;
+    if windows.count() == 0 {
+        return None;
+    }
+    Some(find_window(&app, window).is_some())
+}
+
 /// Brings `window` to the front and makes its app active, switching desktops if needed (F12).
 /// Blocks until the app answers; returns a description of the raised window.
 pub fn raise(window: &WindowInfo) -> Result<String, Error> {
@@ -232,6 +249,68 @@ pub fn raise(window: &WindowInfo) -> Result<String, Error> {
         "AXFrontmost",
     )?;
     Ok(format!("raised {}", describe(&w)))
+}
+
+/// The vertical scroll bar of the scroll area under a point of a window, to scroll it from the
+/// floating window (F12). Native apps only: web pages expose no scroll areas in the background.
+pub struct ScrollTarget {
+    bar: CFRetained<CFType>,
+    /// Scroll bar value, 0 (top) to 1 (bottom), as last set.
+    value: f64,
+    /// Scroll bar value per point of content.
+    per_point: f64,
+}
+
+impl ScrollTarget {
+    /// Finds the scroll area at a point given as fractions (0..1) of the window's size.
+    pub fn at(window: &WindowInfo, fx: f64, fy: f64) -> Result<Self, Error> {
+        let app = app(window)?;
+        let area = lineage(element_at(&app, window, fx, fy)?, 12)
+            .into_iter()
+            .find(|e| text(e, "AXRole") == "AXScrollArea")
+            .ok_or_else(|| Error::Platform("no scroll area at that point".into()))?;
+        let bar = attr(&area, "AXVerticalScrollBar")
+            .ok_or_else(|| Error::Platform("the scroll area has no vertical scroll bar".into()))?;
+        let value = attr(&bar, "AXValue")
+            .and_then(|v| v.downcast_ref::<CFNumber>().and_then(|n| n.as_f64()))
+            .ok_or_else(|| Error::Platform("the scroll bar has no numeric value".into()))?;
+        // How far the content can move: its height minus the visible height.
+        let visible = frame(&area).map(|(_, s)| s.height);
+        let content = attr(&area, "AXContents")
+            .and_then(|c| c.downcast::<CFArray>().ok())
+            .and_then(|c| unsafe { c.cast_unchecked::<CFType>() }.iter().next())
+            .and_then(|c| frame(&c))
+            .map(|(_, s)| s.height);
+        let range = match (visible, content) {
+            (Some(v), Some(c)) if c > v => c - v,
+            _ => return Err(Error::Platform("nothing to scroll at that point".into())),
+        };
+        Ok(Self {
+            bar,
+            value,
+            per_point: 1.0 / range,
+        })
+    }
+
+    /// Moves the content by `dy` points: positive shows what is above, as a scroll wheel's delta.
+    pub fn scroll(&mut self, dy: f64) -> Result<(), Error> {
+        let to = (self.value - dy * self.per_point).clamp(0.0, 1.0);
+        if to == self.value {
+            return Ok(());
+        }
+        check(
+            unsafe {
+                AXUIElementSetAttributeValue(
+                    &self.bar,
+                    &CFString::from_str("AXValue"),
+                    &CFNumber::new_f64(to),
+                )
+            },
+            "setting the scroll bar",
+        )?;
+        self.value = to;
+        Ok(())
+    }
 }
 
 /// Runs one experiment and returns what happened.
@@ -275,31 +354,14 @@ pub fn run(window: &WindowInfo, action: Ax) -> Result<String, Error> {
             Ok(format!("pressed {}", describe(&el)))
         }
         Ax::Scroll { fx, fy } => {
-            let area = lineage(element_at(&app, window, fx, fy)?, 12)
-                .into_iter()
-                .find(|e| text(e, "AXRole") == "AXScrollArea")
-                .ok_or_else(|| Error::Platform("no scroll area at that point".into()))?;
-            let bar = attr(&area, "AXVerticalScrollBar").ok_or_else(|| {
-                Error::Platform("the scroll area has no vertical scroll bar".into())
-            })?;
-            let before = attr(&bar, "AXValue")
-                .and_then(|v| v.downcast_ref::<CFNumber>().and_then(|n| n.as_f64()))
-                .ok_or_else(|| Error::Platform("the scroll bar has no numeric value".into()))?;
-            let to = (before + 0.25).min(1.0);
-            check(
-                unsafe {
-                    AXUIElementSetAttributeValue(
-                        &bar,
-                        &CFString::from_str("AXValue"),
-                        &CFNumber::new_f64(to),
-                    )
-                },
-                "setting the scroll bar",
-            )?;
-            let after = attr(&bar, "AXValue")
+            let mut target = ScrollTarget::at(window, fx, fy)?;
+            let before = target.value;
+            target.scroll(-200.0)?;
+            let after = attr(&target.bar, "AXValue")
                 .and_then(|v| v.downcast_ref::<CFNumber>().and_then(|n| n.as_f64()));
             Ok(format!(
-                "scroll bar {before:.3} → asked {to:.3}, now {after:.3?}"
+                "scroll bar {before:.3} → asked {:.3} (200 points down), now {after:.3?}",
+                target.value
             ))
         }
     }
