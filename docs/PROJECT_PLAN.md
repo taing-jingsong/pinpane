@@ -1522,6 +1522,16 @@ Repository status as of 2026-12-23 (after the first session):
 - Deviations from §13: std `UnixListener` instead of the `interprocess` crate (Windows gets its own pipe code in Phase 6); no `request_id`, as each connection carries one request.
 - Fact: ScreenCaptureKit's window list is not in z-order; `front_window()` orders by `CGWindowListCopyWindowInfo`.
 
+### Phase 4 progress (v0.3.0, 2026-12-23)
+
+- ✅ Opacity and click-through (F09): `pinpane set <ID> --opacity 0.1–1 --click-through on|off`, also on `open`. Ways out of click-through: `set`, `close`, ⌃⌥⌘X, the menu.
+- ✅ Crop: `--crop X,Y,W,H|off` in points from the window's top-left; ScreenCaptureKit `sourceRect` via `updateConfiguration`, so no restart. The floating window takes the crop's shape.
+- ✅ Edge snapping (F15): dropped within 20 points of a screen edge or corner, the window moves flush to it (`NSWindowDidMoveNotification`; it fired cleanly, no jitter).
+- ✅ Bubble (F14, §15): the yellow button or `--bubble on|off` shrinks the window to the app's icon, docked to the nearer side, draggable; a click restores it where it was. Capture pauses meanwhile (`stopCapture` / `startCapture` on the same stream); if the source is gone on restore, the session ends.
+- ✅ Multiple sessions: done in Phase 3.
+- ✅ `pinpane list` says how many windows are on other desktops.
+- Not done: the crop does not follow a source window resized later; snapping and bubble settings are fixed (no config); `sessions` shows only the bubble state, not opacity, click-through or crop.
+
 ### Next step
 
-Choose between Phase 4 (opacity, click-through, crop, snapping, bubble) and Phase 6 early (Windows via DWM thumbnails). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Choose between Phase 5 (interactive mode) and Phase 6 (Windows via DWM thumbnails). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).

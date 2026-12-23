@@ -6,6 +6,11 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Floating windows become adjustable: see-through, click-through, cropped, snapped to edges, or
+shrunk to a bubble.
+
 ### Added
 
 - `pinpane set <ID> --opacity <0.1–1> --click-through on|off --crop X,Y,W,H|off`, and the same
@@ -20,6 +25,13 @@ All notable changes to Pinpane are listed here. The format follows
 
 - `pinpane list` says how many windows are on other desktops, so a fullscreen terminal no
   longer looks like the only window.
+
+### Known limitations
+
+- Preview only: clicks and scrolls do not reach the source app (spike E5).
+- A crop does not follow the source window if it is resized later.
+- Snapping distance, bubble size and hotkeys are fixed; there is no config file yet.
+- After installing a new build, run `pinpane stop` so the old background process is replaced.
 
 ## [0.2.0] - 2026-12-23
 
@@ -72,6 +84,7 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/OWNER/pinpane/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OWNER/pinpane/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OWNER/pinpane/releases/tag/v0.1.0
