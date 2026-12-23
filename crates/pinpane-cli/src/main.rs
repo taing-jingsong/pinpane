@@ -45,7 +45,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Change a floating window's opacity or click-through
+    /// Change a floating window's opacity, click-through or crop
     Set {
         /// Session ID, from `pinpane sessions`
         id: u32,
@@ -104,6 +104,15 @@ struct Look {
     /// --click-through off`, `pinpane close` or ⌃⌥⌘X
     #[arg(long, value_name = "on|off", value_parser = on_off())]
     click_through: Option<bool>,
+    /// Show only part of the window: X,Y,WIDTH,HEIGHT in points from its top-left corner, or off
+    #[arg(long, value_name = "X,Y,W,H|off", value_parser = crop, allow_hyphen_values = true)]
+    crop: Option<ipc::Crop>,
+}
+
+impl Look {
+    fn is_empty(&self) -> bool {
+        self.opacity.is_none() && self.click_through.is_none() && self.crop.is_none()
+    }
 }
 
 #[derive(Args)]
@@ -150,6 +159,26 @@ fn on_off() -> impl clap::builder::TypedValueParser<Value = bool> {
     clap::builder::PossibleValuesParser::new(["on", "off"]).map(|s| s == "on")
 }
 
+fn crop(s: &str) -> Result<ipc::Crop, String> {
+    if s == "off" {
+        return Ok(ipc::Crop::Off);
+    }
+    let n: Vec<f64> = s
+        .split(',')
+        .map(|v| v.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| "expected X,Y,WIDTH,HEIGHT (numbers) or off")?;
+    match n[..] {
+        [x, y, width, height] => Ok(ipc::Crop::Area(pinpane_core::Rect {
+            x,
+            y,
+            width,
+            height,
+        })),
+        _ => Err("expected X,Y,WIDTH,HEIGHT (four numbers) or off".into()),
+    }
+}
+
 fn opacity(s: &str) -> Result<f64, String> {
     match s.parse::<f64>() {
         Ok(v) if (0.1..=1.0).contains(&v) => Ok(v),
@@ -159,11 +188,12 @@ fn opacity(s: &str) -> Result<f64, String> {
 
 /// Sends `look` to session `id`, unless it changes nothing.
 fn set_look(id: u32, look: Look) -> Result<(), Error> {
-    if look.opacity.is_some() || look.click_through.is_some() {
+    if !look.is_empty() {
         let _: serde_json::Value = ipc::call(ipc::Command::Set {
             id,
             opacity: look.opacity,
             click_through: look.click_through,
+            crop: look.crop,
         })?;
     }
     Ok(())
@@ -239,7 +269,11 @@ fn run(command: Command) -> Result<(), Error> {
                 width: args.width,
                 height: args.height,
             })?;
-            set_look(s.id, args.look)?;
+            // A refused setting (e.g. a crop outside the window) fails the whole open.
+            if let Err(e) = set_look(s.id, args.look) {
+                let _: Result<serde_json::Value, _> = ipc::call(Ipc::Close { id: Some(s.id) });
+                return Err(e);
+            }
             println!(
                 "Session {}: {} — {}. Close it with `pinpane close {}`.",
                 s.id, s.window.app_name, s.window.title, s.id
@@ -267,12 +301,12 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Set { id, look } => {
-            if look.opacity.is_none() && look.click_through.is_none() {
+            if look.is_empty() {
                 // A usage mistake: let clap print it and exit 2, like other bad arguments.
                 <Cli as clap::CommandFactory>::command()
                     .error(
                         clap::error::ErrorKind::MissingRequiredArgument,
-                        "nothing to change: pass --opacity or --click-through",
+                        "nothing to change: pass --opacity, --click-through or --crop",
                     )
                     .exit();
             }
@@ -376,5 +410,18 @@ mod tests {
     fn cli_definition_is_valid() {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn crop_parses_area_or_off() {
+        use super::{crop, ipc::Crop};
+        assert_eq!(crop("off"), Ok(Crop::Off));
+        let Ok(Crop::Area(r)) = crop("0, 20,300.5,100") else {
+            panic!("area not parsed")
+        };
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 20.0, 300.5, 100.0));
+        for bad in ["", "1,2,3", "1,2,3,4,5", "a,b,c,d", "on"] {
+            assert!(crop(bad).is_err(), "{bad}");
+        }
     }
 }

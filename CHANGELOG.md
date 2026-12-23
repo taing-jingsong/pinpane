@@ -8,8 +8,9 @@ All notable changes to Pinpane are listed here. The format follows
 
 ### Added
 
-- `pinpane set <ID> --opacity <0.1–1> --click-through on|off`, and the same two options on
-  `pinpane open`.
+- `pinpane set <ID> --opacity <0.1–1> --click-through on|off --crop X,Y,W,H|off`, and the same
+  options on `pinpane open`. Cropping shows only part of the window; the floating window takes
+  its shape.
 
 ### Changed
 

@@ -25,7 +25,7 @@ use pinpane_core::{Error, Selector, WindowId};
 use serde_json::{Value, json};
 
 use crate::ipc::{
-    self, Command, DoctorReport, MAX_LINE, Request, Response, SessionInfo, Target, VERSION,
+    self, Command, Crop, DoctorReport, MAX_LINE, Request, Response, SessionInfo, Target, VERSION,
 };
 
 thread_local! {
@@ -237,6 +237,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             id,
             opacity,
             click_through,
+            crop,
         } => {
             // The CLI checks this too; below 0.1 the window is lost on screen.
             if let Some(o) = opacity
@@ -247,6 +248,12 @@ fn handle(command: Command) -> Result<Value, Error> {
             on_main(move || {
                 SESSIONS.with_borrow(|s| {
                     let panel = s.get(&id).ok_or(Error::SessionNotFound(id))?;
+                    // First: it is the one setting that can be refused.
+                    match crop {
+                        Some(Crop::Off) => panel.set_crop(None)?,
+                        Some(Crop::Area(r)) => panel.set_crop(Some(r))?,
+                        None => {}
+                    }
                     if let Some(o) = opacity {
                         panel.set_opacity(o);
                     }

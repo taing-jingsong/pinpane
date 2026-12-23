@@ -25,7 +25,8 @@ pinpane open --app Safari       # float a live view; prints its session ID and r
 pinpane open --title "build log" --first
 pinpane open --window-id 12345 --width 640 --height 400
 pinpane open --app Notes --opacity 0.6 --click-through on
-pinpane set 1 --opacity 1 --click-through off   # change a floating window later
+pinpane open --app Terminal --crop 0,28,600,200   # only part: X,Y,WIDTH,HEIGHT in points from the top-left
+pinpane set 1 --opacity 1 --click-through off   # change a floating window later (--crop off: whole window)
 pinpane sessions                # floating windows (--json: JSON)
 pinpane close 1                 # close one (--all: every one)
 pinpane start | stop            # background process (other commands start it when needed)

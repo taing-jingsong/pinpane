@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use pinpane_core::{Error, WindowInfo};
+use pinpane_core::{Error, Rect, WindowInfo};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,11 +43,23 @@ pub enum Command {
         id: u32,
         opacity: Option<f64>,
         click_through: Option<bool>,
+        #[serde(default)]
+        crop: Option<Crop>,
     },
     /// Closes one session, or all with `None`. Replies `{"closed": <count>}`.
     Close { id: Option<u32> },
     /// Replies `DoctorReport`.
     Doctor,
+}
+
+/// Part of the source window to show.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Crop {
+    /// The whole window.
+    Off,
+    /// Points from the window's top-left corner.
+    Area(Rect),
 }
 
 /// Which window to open.
@@ -229,7 +241,7 @@ mod tests {
         );
 
         let req: Request = serde_json::from_str(
-            r#"{"version":1,"command":"set","id":2,"opacity":0.5,"click_through":null}"#,
+            r#"{"version":1,"command":"set","id":2,"opacity":0.5,"click_through":null,"crop":{"area":{"x":0,"y":10,"width":200,"height":100}}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -237,7 +249,13 @@ mod tests {
             Command::Set {
                 id: 2,
                 opacity: Some(0.5),
-                click_through: None
+                click_through: None,
+                crop: Some(Crop::Area(Rect {
+                    x: 0.0,
+                    y: 10.0,
+                    width: 200.0,
+                    height: 100.0
+                }))
             }
         );
 

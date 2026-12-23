@@ -15,7 +15,7 @@ use objc2_foundation::{NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::kCAGravityResizeAspect;
 
 use super::capture;
-use crate::{Error, WindowId, WindowInfo};
+use crate::{Error, Rect, WindowId, WindowInfo};
 
 /// Runs on the main thread when a floating window ends: `None` when the user closed it,
 /// `Some(err)` when capture stopped (e.g. `Error::WindowClosed`). In the second case the window
@@ -28,7 +28,7 @@ pub struct Panel {
     pub source: WindowInfo,
     panel: Retained<NSPanel>,
     observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
-    _capture: capture::Capture,
+    capture: capture::Capture,
 }
 
 impl Drop for Panel {
@@ -43,6 +43,18 @@ impl Panel {
     /// 0.0 is invisible, 1.0 opaque.
     pub fn set_opacity(&self, opacity: f64) {
         self.panel.setAlphaValue(opacity);
+    }
+
+    /// Shows only `crop` of the source window (points from its top-left corner), or all of it
+    /// with `None`. The window takes the new shape and keeps its longer side.
+    pub fn set_crop(&self, crop: Option<Rect>) -> Result<(), Error> {
+        let (w, h) = self.capture.set_crop(crop)?;
+        let now = self.panel.contentRectForFrameRect(self.panel.frame()).size;
+        let side = now.width.max(now.height);
+        let (fw, fh) = crate::geometry::fit(w, h, side, side);
+        self.panel.setContentAspectRatio(NSSize::new(w, h));
+        self.panel.setContentSize(NSSize::new(fw, fh));
+        Ok(())
     }
 
     /// With `true`, clicks pass through to the windows behind (F09).
@@ -126,6 +138,6 @@ pub fn open_panel(
         source,
         panel,
         observer,
-        _capture: capture,
+        capture,
     })
 }

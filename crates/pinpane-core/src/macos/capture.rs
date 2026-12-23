@@ -11,7 +11,7 @@ use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
-use objc2_core_foundation::CFRetained;
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetIOSurface, CVPixelBufferGetWidth};
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
@@ -23,7 +23,7 @@ use objc2_screen_capture_kit::{
 };
 
 use super::{find_window, to_error};
-use crate::{Error, WindowId};
+use crate::{Error, Rect, WindowId};
 
 /// Counters updated from the capture queue and read from any thread.
 #[derive(Default, Debug)]
@@ -164,6 +164,50 @@ pub struct Capture {
     _output: Retained<FrameCounter>,
     _delegate: Option<Retained<StopObserver>>,
     pub stats: Arc<CaptureStats>,
+    config: Retained<SCStreamConfiguration>,
+    /// The window's size when capture started, in points.
+    size: CGSize,
+    /// Pixels per point.
+    scale: f64,
+}
+
+impl Capture {
+    /// Captures only `crop` (points from the window's top-left corner), or the whole window with
+    /// `None`. Returns the captured size, in points.
+    pub fn set_crop(&self, crop: Option<Rect>) -> Result<(f64, f64), Error> {
+        let CGSize { width, height } = self.size;
+        let r = crop.unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        });
+        // Written so NaN fails too.
+        let inside = r.x >= 0.0
+            && r.y >= 0.0
+            && r.width >= 10.0
+            && r.height >= 10.0
+            && r.x + r.width <= width
+            && r.y + r.height <= height;
+        if !inside {
+            return Err(Error::Platform(format!(
+                "the crop must be at least 10x10 and lie inside the window, which is {width}x{height} points"
+            )));
+        }
+        unsafe {
+            self.config.setSourceRect(CGRect::new(
+                CGPoint::new(r.x, r.y),
+                CGSize::new(r.width, r.height),
+            ));
+            self.config.setWidth((r.width * self.scale) as usize);
+            self.config.setHeight((r.height * self.scale) as usize);
+        }
+        wait_for(|done| unsafe {
+            self.stream
+                .updateConfiguration_completionHandler(&self.config, Some(&done))
+        })?;
+        Ok((r.width, r.height))
+    }
 }
 
 /// Starts capturing one window at up to `fps` frames per second, at its native pixel size.
@@ -226,6 +270,9 @@ pub fn start(
             _output: output,
             _delegate: delegate,
             stats,
+            config,
+            size: rect.size,
+            scale,
         })
     }
 }
