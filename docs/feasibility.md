@@ -87,3 +87,25 @@ Environment: macOS 26.5.2. Pinpane has Accessibility permission. Targets visible
 3. Not tested yet: Accessibility actions (`AXPress`, `AXScroll…`), and Strategy D (swap on interact). Both are possible follow-ups.
 
 **Decision, per the plan §2 rule:** F12 (mouse interaction) → **P2, Strategy B/D only**. F13 (keyboard) stays **P1, experimental**, documented as "keys go to the app's focused field".
+
+## E8: acting on the source through Accessibility
+
+Environment: macOS 26.5.2, 2026-12-23. Pinpane has Accessibility permission. Targets in the background: covered by other windows or on another desktop, with Brave or VS Code frontmost. Tool: `pinpane debug ax <ID> raise | hit|press|scroll [FX FY]` (`crates/pinpane-core/src/macos/ax.rs`), run with `scripts/bundle-macos.sh --run`. Fixtures: a throwaway TextEdit document with 300 lines, and `tests/fixtures/e5-input.html` in Safari (it now has a "Press me" button). Results verified with window pictures (`screencapture -l`) and, for raise, by the user.
+
+| Test | TextEdit (AppKit) | Safari page (WebKit) |
+|---|---|---|
+| Find the element at a point | ✅ by walking the window's element tree | ❌ the page has no accessibility children |
+| Scroll: set the vertical scroll bar's `AXValue` | ✅ scrolled from line 1 to line 73 | not reachable |
+| `AXPress` on a toolbar button | ✅ Bold turned on | not reachable |
+| Focus stolen by scroll or press | ❌ never | – |
+| Raise (Strategy D): `AXRaise` on the window + `AXFrontmost` on the app | ✅ the right window came to the front, from another desktop | not tested |
+
+**Conclusions:**
+
+1. **Native macOS apps can be scrolled and pressed in the background** through public Accessibility APIs, without taking focus. Scroll areas also offer `AXScrollUpByPage` / `AXScrollDownByPage`.
+2. **`AXUIElementCopyElementAtPosition` is useless for Pinpane:** it hit-tests what is on screen, and the source is covered or elsewhere (it returned Safari's menu bar). Instead, find the accessibility window whose frame matches the captured window, then walk its children by frame.
+3. **The first request to a background app often fails** (`-25204` or an empty window list) while it wakes up; a retry after 150 ms worked every time.
+4. **Web content is out of reach:** Safari's page stayed empty even after setting `AXEnhancedUserInterface` (and `AXManualAccessibility` for Chromium). Likely the same for Chrome and Electron apps (VS Code). Not tested: Terminal, Notes, Finder.
+5. **"Jump to source" works:** the window is matched by frame (no private window-ID API needed), then raised. Note: `frontmostApplication` read in a process without an event loop stays stale, so the tool's "after" line is wrong; the user confirmed the switch.
+
+**Proposed scope (user to decide):** Phase 5 = jump to source (all apps) and Accessibility scrolling for native apps that expose it. Clicks inside the floating window and anything inside web content stay out of scope.

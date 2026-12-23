@@ -3,6 +3,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+pub mod ax;
 pub mod capture;
 pub mod hotkeys;
 pub mod input;

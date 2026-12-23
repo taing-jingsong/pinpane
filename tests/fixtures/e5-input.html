@@ -15,10 +15,11 @@
 <body>
 <!-- Spike E5 fixture: shows which synthetic events reached this page (plan §11, docs/feasibility.md). -->
 <div id="panel">
-  mousedown <b id="mousedown">0</b> · click <b id="click">0</b> · keydown <b id="keydown">0</b> · wheel <b id="wheel">0</b> · scrollY <b id="scroll">0</b>
+  mousedown <b id="mousedown">0</b> · click <b id="click">0</b> · keydown <b id="keydown">0</b> · wheel <b id="wheel">0</b> · scrollY <b id="scroll">0</b> · button <b id="press">0</b>
   <div>last key: <b id="key">-</b> · last click at: <b id="at">-</b></div>
 </div>
 <div id="pad">
+  <button id="btn" onclick="bump('press')" style="font-size:22px;margin-bottom:12px">Press me</button><br>
   <input id="text" autofocus placeholder="Keys typed by Pinpane appear here">
   <div id="rows"></div>
 </div>

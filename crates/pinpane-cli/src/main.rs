@@ -148,6 +148,16 @@ enum DebugCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Act on a window through Accessibility: raise | hit FX FY | press FX FY | scroll FX FY
+    /// (spike E8)
+    Ax {
+        id: u64,
+        action: String,
+        #[arg(default_value_t = 0.5)]
+        fx: f64,
+        #[arg(default_value_t = 0.5)]
+        fy: f64,
+    },
 }
 
 /// Default maximum size of a new floating window, in points (`open`, ⌃⌥⌘F).
@@ -359,6 +369,7 @@ fn run(command: Command) -> Result<(), Error> {
             debug::capture(WindowId(id), seconds)
         }
         Command::Debug(DebugCommand::Poke { args }) => debug::poke(&args),
+        Command::Debug(DebugCommand::Ax { id, action, fx, fy }) => debug::ax(id, &action, fx, fy),
     }
 }
 

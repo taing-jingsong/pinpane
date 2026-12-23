@@ -1228,6 +1228,7 @@ A technical feasibility report and minimal working prototype.
 | E5 | Input forwarding: `CGEventPostToPid` click and scroll into Safari, Terminal and VS Code while unfocused | Reliable in at least 2 of 3 | Interactive mode = Strategy B/D only; F12/F13 → P2 |
 | E6 | Signed `.app` keeps Screen Recording permission across 3 rebuilds; the CLI talks to it | Permission persists | Fix signing before any other phase |
 | E7 | `SCContentSharingPicker` returns a usable filter with no TCC permission granted | Works | `--pick` requires permission like other commands |
+| E8 | Accessibility actions (raise, press, scroll) on a background source | Native apps respond without losing focus | Interactive mode = jump to source only |
 
 Phase 0 is done when E1, E3, E4 and E6 pass. E5 decides the scope of Phase 5.
 

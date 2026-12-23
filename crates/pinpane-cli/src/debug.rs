@@ -94,6 +94,30 @@ pub fn poke(args: &[String]) -> Result<(), pinpane_core::Error> {
     Ok(())
 }
 
+/// Spike E8: one Accessibility action on a window, with the frontmost app before and after.
+pub fn ax(id: u64, action: &str, fx: f64, fy: f64) -> Result<(), pinpane_core::Error> {
+    use pinpane_core::macos::{ax, input};
+    let action = match action {
+        "raise" => ax::Ax::Raise,
+        "hit" => ax::Ax::Hit { fx, fy },
+        "press" => ax::Ax::Press { fx, fy },
+        "scroll" => ax::Ax::Scroll { fx, fy },
+        _ => {
+            return Err(pinpane_core::Error::Platform(
+                "usage: pinpane debug ax <ID> raise | hit|press|scroll [FX FY]".into(),
+            ));
+        }
+    };
+    let window = pinpane_core::macos::window_info(pinpane_core::WindowId(id))?;
+    let before = input::frontmost_app();
+    let report = ax::run(&window, action)?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let after = input::frontmost_app();
+    println!("{report}");
+    println!("frontmost app before: {before}, after: {after}");
+    Ok(())
+}
+
 /// User + system CPU seconds used by this process.
 fn cpu_time() -> f64 {
     let mut u: libc::rusage = unsafe { std::mem::zeroed() };
