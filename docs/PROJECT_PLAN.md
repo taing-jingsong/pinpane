@@ -1495,7 +1495,7 @@ Repository status as of 2026-12-23 (after the first session):
 2. ~~Rename the branch to `main` and make the first commit.~~ Done.
 3. ~~Add `objc2`, `objc2-foundation` and `objc2-screen-capture-kit` under `[target.'cfg(target_os = "macos")'.dependencies]`.~~ Done.
 4. ~~In `pinpane-detect`, list windows through `SCShareableContent`.~~ Done. Run it from a terminal that has Screen Recording permission to see output.
-5. Wrap the binary in a minimal `.app` bundle (Info.plist + codesign script in `scripts/`), and confirm spike E6.
+5. ~~Wrap the binary in a minimal `.app` bundle (Info.plist + codesign script in `scripts/`)~~ Done: `scripts/bundle-macos.sh`. Spike E6 passed (see `docs/feasibility.md`).
 6. Spike E1: capture one window, print the FPS and frame size to stdout.
 7. Spike E3 + E4: show the frames in an `NSPanel` through a CALayer.
 8. Spike E5: input forwarding experiment. Write the results to `docs/feasibility.md`.

@@ -12,6 +12,16 @@ use crate::{Error, Rect, WindowId, WindowInfo};
 /// SCStreamErrorUserDeclined: no Screen Recording permission.
 const SC_ERROR_USER_DECLINED: isize = -3801;
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
+/// Whether macOS has granted Screen Recording to this process's responsible app. Never prompts.
+pub fn screen_capture_allowed() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
 /// Lists normal, on-screen application windows, excluding our own process.
 pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
     let (tx, rx) = mpsc::channel();
@@ -27,7 +37,12 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
             (None, Some(err)) if err.code() == SC_ERROR_USER_DECLINED => {
                 Err(Error::PermissionDenied)
             }
-            (None, Some(err)) => Err(Error::Platform(err.localizedDescription().to_string())),
+            (None, Some(err)) => Err(Error::Platform(format!(
+                "{} ({} {})",
+                err.localizedDescription(),
+                err.domain(),
+                err.code()
+            ))),
             (None, None) => Err(Error::Platform("no content and no error".into())),
         };
         let _ = tx.send(result);
