@@ -2,17 +2,38 @@
 
 Pin a live view of any window on top of your desktop, like Android's floating windows, for macOS and Windows. Driven from the command line, written in Rust, and entirely local: no telemetry, no cloud.
 
-> **Status: early prototype.** On macOS 14+ it can list windows and float a live view of one. See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the plan.
+> **Status: early preview (v0.1 in progress), macOS 14+ only.** See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the plan.
 
-## Try it (macOS 14+)
+## Install (from source)
 
 ```bash
-scripts/bundle-macos.sh --run               # list windows and their IDs
-scripts/bundle-macos.sh --run float <ID>    # float a live view of a window; close it to quit
-scripts/bundle-macos.sh --run capture <ID>  # capture only, print FPS / CPU / memory
+scripts/bundle-macos.sh                       # builds and signs target/macos/Pinpane.app
+ln -sf "$PWD/target/macos/Pinpane.app/Contents/MacOS/pinpane" /usr/local/bin/pinpane
+pinpane doctor                                # checks permissions
 ```
 
-The first run asks for Screen Recording permission for **Pinpane**. Setup and troubleshooting: [docs/development.md](docs/development.md).
+The first run asks for Screen Recording permission for **Pinpane**. Signing setup and troubleshooting: [docs/development.md](docs/development.md).
+
+## Use
+
+```bash
+pinpane list                    # windows on this desktop (--all: every desktop, --json: JSON)
+pinpane open --app Safari       # float a live view; close the floating window to stop
+pinpane open --title "build log" --first
+pinpane open --window-id 12345 --width 640 --height 400
+```
+
+The floating window stays on top, follows you across desktops and fullscreen apps, never takes focus, and is hidden from screenshots and screen sharing. It closes by itself when the source window closes.
+
+**Exit codes:** `0` ok · `1` error · `2` usage error · `3` permission missing · `4` window not found.
+
+## Known limitations
+
+- macOS only; Windows is planned (plan §9).
+- Preview only: clicks and scrolls don't reach the source app (see [docs/feasibility.md](docs/feasibility.md), spike E5).
+- `pinpane open` runs until you close the floating window. Ctrl-C in the terminal doesn't close it.
+- Output from a command appears when it finishes, not live.
+- Protected content (e.g. DRM video) shows black, by design.
 
 ## License
 

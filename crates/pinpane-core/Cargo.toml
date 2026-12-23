@@ -7,9 +7,6 @@ license = "MIT OR Apache-2.0"
 [lib]
 name = "pinpane_core"
 
-[[bin]]
-name = "pinpane"
-path = "src/bin/pinpane.rs"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
@@ -25,3 +22,6 @@ objc2-foundation = "0.3.2"
 objc2-io-surface = "0.3.2"
 objc2-quartz-core = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }

@@ -16,6 +16,8 @@ use crate::{Error, Rect, WindowId, WindowInfo};
 
 /// SCStreamErrorUserDeclined: no Screen Recording permission.
 const SC_ERROR_USER_DECLINED: isize = -3801;
+/// SCStreamErrorNoCaptureSource: the window being captured is gone.
+const SC_ERROR_NO_CAPTURE_SOURCE: isize = -3815;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -28,13 +30,18 @@ pub fn screen_capture_allowed() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// Lists normal, on-screen application windows, excluding our own process.
-pub fn list_windows() -> Result<Vec<WindowInfo>, Error> {
+/// Lists normal application windows, excluding our own process. Without `all`, only windows on
+/// the current desktop (Space); with it, also windows on other Spaces and hidden ones.
+pub fn list_windows(all: bool) -> Result<Vec<WindowInfo>, Error> {
     let own_pid = std::process::id();
-    let content = shareable_content(true)?;
+    let content = shareable_content(!all)?;
     Ok(unsafe { content.windows() }
         .iter()
         .filter_map(|w| to_info(&w, own_pid))
+        // Drop toolbars, strips and helper windows; off-screen ones must also have a title.
+        .filter(|w| {
+            w.bounds.width >= 100.0 && w.bounds.height >= 100.0 && (!all || !w.title.is_empty())
+        })
         .collect())
 }
 
@@ -54,7 +61,7 @@ pub(crate) fn find_window(id: WindowId) -> Result<Retained<SCWindow>, Error> {
 }
 
 fn not_found(id: WindowId) -> Error {
-    Error::Platform(format!("window {} not found", id.0))
+    Error::WindowNotFound(format!("window ID {}", id.0))
 }
 
 /// Snapshot of capturable windows. Blocks until ScreenCaptureKit answers (max 10 s).
@@ -88,6 +95,7 @@ fn shareable_content(on_screen_only: bool) -> Result<Retained<SCShareableContent
 pub(crate) fn to_error(err: Option<&NSError>) -> Error {
     match err {
         Some(err) if err.code() == SC_ERROR_USER_DECLINED => Error::PermissionDenied,
+        Some(err) if err.code() == SC_ERROR_NO_CAPTURE_SOURCE => Error::WindowClosed,
         Some(err) => Error::Platform(format!(
             "{} ({} {})",
             err.localizedDescription(),

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build pinpane, wrap it in target/Pinpane.app and sign it with a stable identity,
+# Build the pinpane CLI, wrap it in target/Pinpane.app and sign it with a stable identity,
 # so macOS keeps Screen Recording permission across rebuilds (plan §8.5, spike E6).
 #
 # Usage:  scripts/bundle-macos.sh [--run [ARGS...]]
 #   --run   also launch the app with ARGS and print its output
-#           e.g. scripts/bundle-macos.sh --run float 12345
+#           e.g. scripts/bundle-macos.sh --run open --window-id 12345
 # Env:    PINPANE_SIGN_IDENTITY  signing identity name (default: "Pinpane Dev")
 set -euo pipefail
 

@@ -5,7 +5,7 @@
 Run Pinpane as `Pinpane.app`, not as a bare binary. macOS gives Screen Recording permission to the app that launches a program. A bare binary borrows your terminal's permission, and an unsigned build loses it on every rebuild (plan §8.5).
 
 ```bash
-scripts/bundle-macos.sh --run    # build, bundle, sign, launch, print output
+scripts/bundle-macos.sh --run list    # build, bundle, sign, then run `pinpane list` inside the app
 ```
 
 On the first run, macOS asks for Screen Recording permission for **Pinpane**. If the request doesn't appear, or you denied it, enable Pinpane in System Settings → Privacy & Security → Screen & System Audio Recording, then run the script again.

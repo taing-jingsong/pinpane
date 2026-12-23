@@ -1499,5 +1499,13 @@ Repository status as of 2026-12-23 (after the first session):
 6. ~~Spike E1: capture one window, print the FPS and frame size to stdout.~~ Done: 29.3 FPS, 1.8% CPU (see `docs/feasibility.md`).
 7. ~~Spike E3 + E4: show the frames in an `NSPanel` through a CALayer.~~ Done: `pinpane float <ID>`; all visual checks passed. **Phase 0 exit criteria met.**
 8. ~~Spike E5: input forwarding experiment.~~ Done: mouse ❌, keyboard ✅ (see `docs/feasibility.md`). F12 → P2 (Strategy B/D), F13 stays P1 experimental.
-9. Write `geometry.rs` with aspect-fit, crop and coordinate mapping, plus property tests. This is pure Rust, a good place to practice, and needs no OS.
-10. Phase 0 review: update this plan's priorities using the spike results.
+9. ~~Write `geometry.rs`~~ Started: aspect fit with tests. Crop and coordinate mapping come with the features that need them.
+10. ~~Phase 0 review: update this plan's priorities using the spike results.~~ Done (F12 → P2).
+
+### Phase 1–2 progress (v0.1.0)
+
+- ✅ `pinpane-cli` crate with clap: `list [--json] [--all]`, `open --window-id|--app|--title [--first] [--width --height]`, `doctor`, hidden `debug capture|poke`. Exit codes 0/1/2/3/4 as in §12.
+- ✅ Started from a terminal, the CLI relaunches itself through `Pinpane.app` so permissions belong to Pinpane, and passes output and exit code back. Replaced by the daemon in Phase 3.
+- ✅ Window selection searches the current desktop first, then all desktops (for fullscreen terminals).
+- ✅ The floating window closes with a message when the source window closes (`Error::WindowClosed`).
+- ⬜ For the v0.1.0 release: license files, CHANGELOG, CI workflow, release tag.

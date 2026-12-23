@@ -18,7 +18,8 @@ use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_io_surface::IOSurfaceRef;
 use objc2_quartz_core::CALayer;
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCStream, SCStreamConfiguration, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput,
+    SCStreamOutputType,
 };
 
 use super::{find_window, to_error};
@@ -130,20 +131,49 @@ impl FrameCounter {
     }
 }
 
+/// Called on a ScreenCaptureKit queue when the stream stops by itself, e.g. the source closed.
+pub type OnStop = Box<dyn Fn(Error) + Send + Sync>;
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and StopObserver does not implement Drop.
+    #[unsafe(super(NSObject))]
+    #[ivars = OnStop]
+    struct StopObserver;
+
+    unsafe impl NSObjectProtocol for StopObserver {}
+
+    unsafe impl SCStreamDelegate for StopObserver {
+        #[unsafe(method(stream:didStopWithError:))]
+        fn did_stop(&self, _stream: &SCStream, error: &NSError) {
+            (self.ivars())(to_error(Some(error)));
+        }
+    }
+);
+
+impl StopObserver {
+    fn new(on_stop: OnStop) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(on_stop);
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 /// A running capture. Stops when dropped.
 pub struct Capture {
     stream: Retained<SCStream>,
-    // Kept alive: the stream holds its output weakly.
+    // Kept alive: the stream holds its output and delegate weakly.
     _output: Retained<FrameCounter>,
+    _delegate: Option<Retained<StopObserver>>,
     pub stats: Arc<CaptureStats>,
 }
 
 /// Starts capturing one window at up to `fps` frames per second, at its native pixel size.
 /// With a `layer`, each frame is shown on it; call from the main thread in that case.
+/// `on_stop` runs if the stream ends without being dropped, e.g. because the source window closed.
 pub fn start(
     window: WindowId,
     fps: u32,
     layer: Option<Retained<CALayer>>,
+    on_stop: Option<OnStop>,
 ) -> Result<Capture, Error> {
     let display = layer.map(|layer| {
         let mtm = MainThreadMarker::new()
@@ -172,11 +202,12 @@ pub fn start(
         // Latest-frame strategy (plan §10): a short queue, so stale frames are dropped, not buffered.
         config.setQueueDepth(3);
 
+        let delegate = on_stop.map(StopObserver::new);
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
             &filter,
             &config,
-            None,
+            delegate.as_deref().map(ProtocolObject::from_ref),
         );
         let stats = Arc::new(CaptureStats::default());
         let output = FrameCounter::new(stats.clone(), display);
@@ -193,6 +224,7 @@ pub fn start(
         Ok(Capture {
             stream,
             _output: output,
+            _delegate: delegate,
             stats,
         })
     }

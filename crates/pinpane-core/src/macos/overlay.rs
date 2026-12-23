@@ -1,6 +1,7 @@
 //! Native floating window (plan §8.3, spikes E3 + E4).
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSFloatingWindowLevel,
@@ -13,12 +14,10 @@ use objc2_quartz_core::kCAGravityResizeAspect;
 use super::capture;
 use crate::{Error, WindowId};
 
-/// Initial width of the floating window, in points.
-const INITIAL_WIDTH: f64 = 480.0;
-
-/// Floats a live view of `id` until the floating window is closed. Must run on the main thread;
-/// it runs the app's event loop and does not return normally.
-pub fn float(id: WindowId) -> Result<(), Error> {
+/// Floats a live view of `id`, sized to fit in `max_width`×`max_height` points, until the floating
+/// window or the source window closes. Must run on the main thread; it runs the app's event loop
+/// and does not return normally.
+pub fn float(id: WindowId, max_width: f64, max_height: f64) -> Result<(), Error> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| Error::Platform("float must run on the main thread".into()))?;
     let source = super::window_info(id)?;
@@ -28,7 +27,8 @@ pub fn float(id: WindowId) -> Result<(), Error> {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     let (w, h) = (source.bounds.width, source.bounds.height);
-    let size = NSSize::new(INITIAL_WIDTH, INITIAL_WIDTH * h / w);
+    let (fw, fh) = crate::geometry::fit(w, h, max_width, max_height);
+    let size = NSSize::new(fw, fh);
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Resizable
@@ -67,7 +67,18 @@ pub fn float(id: WindowId) -> Result<(), Error> {
         .ok_or_else(|| Error::Platform("content view has no layer".into()))?;
     layer.setContentsGravity(unsafe { kCAGravityResizeAspect });
 
-    let _capture = capture::start(id, 30, Some(layer))?;
+    // Source closed (or capture failed): report it and quit instead of showing a frozen frame.
+    let on_stop: capture::OnStop = Box::new(|err| {
+        DispatchQueue::main().exec_async(move || {
+            match err {
+                Error::WindowClosed => eprintln!("The source window closed; closing Pinpane."),
+                _ => eprintln!("error: capture stopped: {err}"),
+            }
+            let mtm = MainThreadMarker::new().expect("main queue");
+            NSApplication::sharedApplication(mtm).terminate(None);
+        });
+    });
+    let _capture = capture::start(id, 30, Some(layer), Some(on_stop))?;
     panel.orderFrontRegardless();
 
     // Quit when the floating window closes.
