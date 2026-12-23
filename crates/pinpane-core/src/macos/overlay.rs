@@ -17,7 +17,7 @@ use objc2_app_kit::{
     NSWindowWillCloseNotification,
 };
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString,
+    NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
 use objc2_quartz_core::kCAGravityResizeAspect;
 
@@ -200,10 +200,13 @@ pub struct Panel {
     pub source: WindowInfo,
     inner: Rc<Inner>,
     observers: [Retained<ProtocolObject<dyn NSObjectProtocol>>; 2],
+    /// Checks that the source window still exists.
+    watchdog: Retained<NSTimer>,
 }
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        self.watchdog.invalidate();
         // Remove the observers first, so closing here is not reported as a user close.
         for observer in &self.observers {
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
@@ -342,6 +345,19 @@ pub fn open_panel(
             ),
         ]
     };
+    // ScreenCaptureKit keeps capturing a closed window while its app runs, and capture is paused
+    // in a bubble: check for the window once a second instead.
+    let gone = {
+        let on_close = on_close.clone();
+        RcBlock::new(move |timer: NonNull<NSTimer>| {
+            if !super::window_exists(id) {
+                unsafe { timer.as_ref() }.invalidate();
+                on_close(Some(Error::WindowClosed));
+            }
+        })
+    };
+    let watchdog =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, true, &gone) };
     let inner = Rc::new(Inner {
         panel,
         bubble,
@@ -375,6 +391,7 @@ pub fn open_panel(
         source,
         inner,
         observers,
+        watchdog,
     })
 }
 

@@ -56,6 +56,12 @@ pub fn list_windows(all: bool) -> Result<Vec<WindowInfo>, Error> {
 }
 
 /// The frontmost app's frontmost window on the current desktop: what the user is looking at.
+/// Whether the window still exists, on any desktop.
+pub fn window_exists(id: WindowId) -> bool {
+    CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0 as u32)
+        .is_some_and(|list| list.count() > 0)
+}
+
 pub fn front_window() -> Result<WindowInfo, Error> {
     let pid = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
