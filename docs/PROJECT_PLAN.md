@@ -1533,6 +1533,15 @@ Repository status as of 2026-12-23 (after the first session):
 - ✅ `pinpane list` says how many windows are on other desktops.
 - Not done: the crop does not follow a source window resized later; snapping and bubble settings are fixed (no config); `sessions` shows only the bubble state, not opacity, click-through or crop.
 
+### Phase 5 progress (unreleased, 2026-12-23)
+
+Spike E8 (`docs/feasibility.md`) replaced mouse forwarding with Accessibility actions.
+
+- ✅ Jump to source (F12, Strategy D, minus moving the window): double-click the picture → `AXRaise` + `AXFrontmost`; works across desktops.
+- ✅ Scroll-through: scrolling over the picture sets the source scroll bar's `AXValue`, on a per-panel thread. Native apps only; not web pages, Chrome or Electron, and not sources on a hidden desktop (`AXWindows` lists only windows on desktops being shown).
+- ✅ Closed-source check: capture callbacks plus Accessibility tell a closed source from a minimized one (ScreenCaptureKit keeps capturing a closed window while its app runs).
+- Skipped: pressing buttons through the picture (would need click-to-element mapping; fails silently in web and Electron apps).
+
 ### Next step
 
-Choose between Phase 5 (interactive mode) and Phase 6 (Windows via DWM thumbnails). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Release v0.4.0 (same steps as v0.3.0), or keep going in Phase 5, or start Phase 6 (Windows). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
