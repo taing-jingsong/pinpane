@@ -4,7 +4,10 @@ All notable changes to Pinpane are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
+
+Pinpane becomes a background utility: commands return right away, and floating windows stay
+until you close them.
 
 ### Added
 
@@ -22,6 +25,14 @@ All notable changes to Pinpane are listed here. The format follows
 - Commands run in the background process, so `pinpane open` returns right away with a session
   ID, and output is printed live. This fixes the two known limitations of 0.1.0.
 - The floating window closing, or its source window closing, ends that session only.
+- Hidden `debug` commands now run in the calling process; use `scripts/bundle-macos.sh --run`.
+
+### Known limitations
+
+- Preview only: clicks and scrolls do not reach the source app (spike E5).
+- Hotkeys are fixed; there is no config file yet.
+- After installing a new build, run `pinpane stop` so the old background process is replaced.
+
 ## [0.1.0] - 2026-12-23
 
 First preview release: float a live view of any window on macOS 14+.
@@ -44,4 +55,5 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
+[0.2.0]: https://github.com/OWNER/pinpane/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OWNER/pinpane/releases/tag/v0.1.0

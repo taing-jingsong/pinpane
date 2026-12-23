@@ -1505,7 +1505,23 @@ Repository status as of 2026-12-23 (after the first session):
 ### Phase 1–2 progress (v0.1.0)
 
 - ✅ `pinpane-cli` crate with clap: `list [--json] [--all]`, `open --window-id|--app|--title [--first] [--width --height]`, `doctor`, hidden `debug capture|poke`. Exit codes 0/1/2/3/4 as in §12.
-- ✅ Started from a terminal, the CLI relaunches itself through `Pinpane.app` so permissions belong to Pinpane, and passes output and exit code back. Replaced by the daemon in Phase 3.
+- ✅ Started from a terminal, the CLI relaunches itself through `Pinpane.app` so permissions belong to Pinpane, and passes output and exit code back. Replaced by the daemon in Phase 3 (removed in v0.2.0).
 - ✅ Window selection searches the current desktop first, then all desktops (for fullscreen terminals).
 - ✅ The floating window closes with a message when the source window closes (`Error::WindowClosed`).
 - ✅ v0.1.0 release files: `LICENSE-MIT`, `LICENSE-APACHE`, `CHANGELOG.md`, `.github/workflows/ci.yml`, tag `v0.1.0`.
+
+### Phase 3 progress (v0.2.0, 2026-12-23)
+
+- ✅ Background process: `Pinpane.app daemon`, started on demand by the CLI through `open -n -g`. One per user (`flock` on `pinpane.lock`, which also holds its pid).
+- ✅ IPC: Unix socket `pinpane.sock` in the per-user temp folder (`confstr(_CS_DARWIN_USER_TEMP_DIR)`), mode `0600`, peer UID checked with `getpeereid`. One JSON request line and one reply line per connection; errors travel as the serialized `Error`, so exit codes survive. Protocol version checked on both sides; 1 MiB line limit; read timeouts.
+- ✅ Commands over IPC: `list`, `open` (returns a session ID), `sessions`, `close <ID>|--all`, `doctor`, `start`, `stop`. `panic` kills the daemon by pid without IPC.
+- ✅ Graceful shutdown: `stop` and the menu bar's "Quit Pinpane" remove the socket and quit; a stale socket after a crash is replaced on the next start.
+- ✅ Kill switch (F24): menu bar item ("Close All Floating Windows", "Quit Pinpane") and hotkey ⌃⌥⌘X. ⌃⌥⌘F floats the front window (F07). Hotkeys use Carbon `RegisterEventHotKey`; `doctor` reports registration failures.
+- ✅ Exit code `5` (daemon unreachable) added; `4` also covers unknown sessions.
+- ⏸ Configuration (§14): deliberately skipped until a second setting needs it; hotkeys are fixed (the §14 `Super+Shift+…` defaults would steal common app shortcuts).
+- Deviations from §13: std `UnixListener` instead of the `interprocess` crate (Windows gets its own pipe code in Phase 6); no `request_id`, as each connection carries one request.
+- Fact: ScreenCaptureKit's window list is not in z-order; `front_window()` orders by `CGWindowListCopyWindowInfo`.
+
+### Next step
+
+Choose between Phase 4 (opacity, click-through, crop, snapping, bubble) and Phase 6 early (Windows via DWM thumbnails). Optional open items: E2, E7, the E1 occluded-window check, daemon logging (it logs nothing yet).
