@@ -239,3 +239,33 @@ fine (E10).
 4. Not tested: Safari with FairPlay (expected black too), whether the user sees the picture on the
    real screen while it is blanked in captures (expected yes), YouTube Movies and paid rentals
    (DRM, so expected black).
+
+## E13: Picture in Picture started by Pinpane, then floated
+
+**Question:** `--video` crops the browser window, so switching tabs shows the other tab (a
+browser draws only the tab in front). Can Pinpane start the browser's own Picture in Picture
+(PiP) instead, and float that?
+
+**Setup (2026-12-24):** throwaway Chrome profile (with `--disable-backgrounding-occluded-windows`),
+E10 fixture in tab 1, a plain page in tab 2, Chrome on another desktop than the terminal.
+
+| Check | Result |
+|---|---|
+| `video.requestPictureInPicture()` through Apple Events JavaScript, no interaction | ❌ `NotAllowedError: Must be handling a user gesture` |
+| Same, right after one background key press (`debug poke <ID> key`) | ✅ PiP opens; the frontmost app stays frontmost |
+| PiP window | separate Chrome window "Picture in Picture", level 3, 370×208 pt, on Chrome's desktop only: **not visible** from the terminal's fullscreen desktop |
+| Tab 2 brought to the front | ✅ PiP keeps playing (`currentTime` 63.4 → 65.6 s) |
+| Capture of the hidden PiP window (`debug capture`) | ✅ 29 FPS, 740×416 px |
+| Muted video in a background tab, no PiP | Chrome pauses it by itself and resumes it when the tab returns |
+
+**Conclusions:**
+1. Pinpane can start PiP on its own: one background key press grants the user gesture, as for
+   unmuted `play()` (E11).
+2. PiP shows only the video and survives tab switches, but stays on the browser's desktop.
+   Floating the PiP window with Pinpane adds every desktop, fullscreen apps and Pinpane's
+   controls: the combination gives "Picture in Picture that follows you".
+3. Sharpness is limited by the PiP window's size (captured at its pixels).
+4. Not tested: Brave/YouTube, PiP without the launch switch (expected to freeze like E10),
+   resizing the PiP window from Pinpane, controlling the video while its tab is in the
+   background (Apple Events JavaScript currently targets the active tab).
+

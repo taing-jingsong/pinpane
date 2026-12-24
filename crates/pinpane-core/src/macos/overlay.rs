@@ -325,6 +325,8 @@ struct Inner {
     /// Watchdog checks in a row that found the source gone.
     gone: Cell<u8>,
     media: OnceCell<MediaBar>,
+    /// Text covering the picture (`Panel::set_notice`), made on first use.
+    notice: OnceCell<(Retained<NSView>, Retained<NSTextField>)>,
 }
 
 /// Play/pause, seek and mute over a video, shown while the pointer is over the window.
@@ -588,6 +590,47 @@ impl Panel {
         action.inspect(|(action, _)| action(button)).is_some()
     }
 
+    /// Covers the picture with `text` on a dark background, or uncovers it with `None`.
+    pub fn set_notice(&self, text: Option<&str>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(view) = self.inner.panel.contentView() else {
+            return;
+        };
+        let (cover, label) = self.inner.notice.get_or_init(|| {
+            let cover = NSView::initWithFrame(NSView::alloc(mtm), view.bounds());
+            cover.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            cover.setWantsLayer(true);
+            if let Some(layer) = cover.layer() {
+                layer.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.1, 0.92).CGColor()));
+            }
+            let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
+            label.setTextColor(Some(&NSColor::whiteColor()));
+            label.setAlignment(objc2_app_kit::NSTextAlignment::Center);
+            let b = cover.bounds();
+            label.setFrame(NSRect::new(
+                NSPoint::new(12.0, b.size.height / 2.0 - 24.0),
+                NSSize::new((b.size.width - 24.0).max(0.0), 48.0),
+            ));
+            label.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewMinYMargin
+                    | NSAutoresizingMaskOptions::ViewMaxYMargin,
+            );
+            cover.addSubview(&label);
+            view.addSubview(&cover);
+            (cover, label)
+        });
+        if let Some(text) = text {
+            label.setStringValue(&NSString::from_str(text));
+        }
+        cover.setHidden(text.is_none());
+    }
+
     /// Updates the media bar's icons and time text; does nothing without a bar.
     pub fn set_media_state(&self, paused: bool, muted: bool, time: &str) {
         if let Some(bar) = self.inner.media.get() {
@@ -732,6 +775,7 @@ pub fn open_panel(
         callbacks: Cell::new(0),
         gone: Cell::new(0),
         media: OnceCell::new(),
+        notice: OnceCell::new(),
     });
     let weak = Rc::downgrade(&inner);
     let check = RcBlock::new(move |timer: NonNull<NSTimer>| {

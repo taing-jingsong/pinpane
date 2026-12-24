@@ -7,9 +7,11 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use pinpane_core::macos::overlay::MediaButton;
 use pinpane_core::{Error, Rect, WindowInfo};
 
-/// Picks the largest visible `<video>` in the viewport, runs `ACTION` on it (`v`; may set `b`),
-/// and returns "none", "drm", or [`State`] as JSON. Rect values are CSS pixels.
+/// Runs `MARK` (sets or checks the page's mark, see [`state`]; "away" when it's not there), picks
+/// the largest visible `<video>` in the viewport, runs `ACTION` on it (`v`; may set `b`), and
+/// returns "none", "drm", or [`State`] as JSON. Rect values are CSS pixels.
 const SCRIPT: &str = r#"(() => {
+  MARK;
   let v = null, rect = null, area = 0, b = false;
   for (const e of document.querySelectorAll('video')) {
     const r = e.getBoundingClientRect();
@@ -76,7 +78,17 @@ pub fn action(button: MediaButton) -> &'static str {
 
 /// Finds the video in `w`'s active tab, runs `action` on it (see [`action`]; "" for none) and
 /// returns its state. Fails for other browsers, pages without a visible video and DRM video.
-pub fn state(bridge: &mut Bridge, w: &WindowInfo, action: &str) -> Result<State, Error> {
+///
+/// The page carries a mark, `mark`, so a tab switch can be noticed: with `claim` the page gets
+/// it; without, `None` when the active tab doesn't have it (another tab is in front, or the page
+/// was left), and `action` doesn't run.
+pub fn state(
+    bridge: &mut Bridge,
+    w: &WindowInfo,
+    mark: &str,
+    claim: bool,
+    action: &str,
+) -> Result<Option<State>, Error> {
     if !crate::CHROMIUM.contains(&w.app_name.as_str()) {
         return Err(Error::Platform(format!(
             "--video works with Chromium browsers ({}); {} is not one",
@@ -84,10 +96,13 @@ pub fn state(bridge: &mut Bridge, w: &WindowInfo, action: &str) -> Result<State,
             w.app_name
         )));
     }
-    match bridge
-        .run_js(w, &SCRIPT.replace("ACTION", action))?
-        .as_str()
-    {
+    let mark = match claim {
+        true => format!("window.__pinpane = '{mark}'"),
+        false => format!("if (window.__pinpane !== '{mark}') return 'away'"),
+    };
+    let script = SCRIPT.replace("MARK", &mark).replace("ACTION", action);
+    match bridge.run_js(w, &script)?.as_str() {
+        "away" => Ok(None),
         "drm" => Err(Error::Platform(
             "this video is copy-protected (DRM): macOS blanks it in captures, so it can't float"
                 .into(),
@@ -98,6 +113,7 @@ pub fn state(bridge: &mut Bridge, w: &WindowInfo, action: &str) -> Result<State,
             w.app_name
         ))),
         json => serde_json::from_str(json)
+            .map(Some)
             .map_err(|e| Error::Platform(format!("unexpected answer from the page ({e}): {json}"))),
     }
 }

@@ -35,6 +35,9 @@ All notable changes to Pinpane are listed here. The format follows
 - `set`, `close` and `media` take no session ID when only one window (one video window for
   `media`) floats; in a terminal, Pinpane asks which one when there are several.
 - `pinpane sessions` marks video windows.
+- When a `--video` window's tab goes to the background, the floating window says so instead of
+  showing the tab now in front, and media buttons do nothing until the tab is back.
+- Picture in Picture windows (and other titled floating windows) can be listed and floated.
 
 ### Fixed
 

@@ -175,9 +175,12 @@ fn to_info(w: &SCWindow, own_pid: u32) -> Option<WindowInfo> {
         let app = w.owningApplication()?;
         let pid = u32::try_from(app.processID()).ok()?;
         let frame = w.frame();
-        // Layer 0 = normal app windows; others are menus, the Dock, overlays, etc.
+        // Layer 0 = normal app windows, 3 = floating ones such as a browser's Picture in
+        // Picture (spike E13; untitled ones are toolbars and strips); others are menus, the
+        // Dock, overlays, etc.
+        let titled = w.title().is_some_and(|t| t.length() > 0);
         if pid == own_pid
-            || w.windowLayer() != 0
+            || !(w.windowLayer() == 0 || w.windowLayer() == 3 && titled)
             || frame.size.width < 1.0
             || frame.size.height < 1.0
         {

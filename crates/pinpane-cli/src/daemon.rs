@@ -371,14 +371,21 @@ fn handle(command: Command) -> Result<Value, Error> {
             let video = match video {
                 true => {
                     let w = macos::window_info(id)?;
-                    let crop = video::state(&mut video::Bridge::default(), &w, "")?.crop(w.bounds);
-                    Some((w, crop))
+                    // Unique per open, so a tab floated before doesn't count as this one.
+                    let mark = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos())
+                        .to_string();
+                    let mut bridge = video::Bridge::default();
+                    let state = video::state(&mut bridge, &w, &mark, true, "")?;
+                    let crop = state.expect("claiming never answers away").crop(w.bounds);
+                    Some((w, crop, mark))
                 }
                 false => None,
             };
             to_json(on_main(move || {
                 let info = open(id, width, height)?;
-                let Some((w, crop)) = video else {
+                let Some((w, crop, mark)) = video else {
                     return Ok(info);
                 };
                 let (tx, rx) = mpsc::channel();
@@ -394,7 +401,7 @@ fn handle(command: Command) -> Result<Value, Error> {
                     drop(panel); // after the borrow: dropping closes the window
                     return Err(e);
                 }
-                std::thread::spawn(move || follow_video(info.id, w, crop, rx));
+                std::thread::spawn(move || follow_video(info.id, w, crop, mark, rx));
                 Ok(SessionInfo {
                     video: true,
                     ..info
@@ -518,7 +525,13 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
 
 /// Session thread of `open --video`: runs media bar clicks, and once a second moves the crop
 /// after the video and updates the bar. Ends when the session closes.
-fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Receiver<MediaButton>) {
+fn follow_video(
+    session: u32,
+    mut w: WindowInfo,
+    mut crop: Rect,
+    mark: String,
+    rx: mpsc::Receiver<MediaButton>,
+) {
     let mut bridge = video::Bridge::default();
     loop {
         let button = match rx.recv_timeout(Duration::from_secs(1)) {
@@ -536,19 +549,28 @@ fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Recei
             Ok(None) => return,
             Err(_) => continue,
         }
-        let mut state = video::state(&mut bridge, &w, button.map_or("", video::action));
-        if let Ok(s) = &state
+        let action = button.map_or("", video::action);
+        let mut state = video::state(&mut bridge, &w, &mark, false, action);
+        if let Ok(Some(s)) = &state
             && s.blocked
         {
             // Unmuted play needs a user interaction first: a background key press counts.
             // shortcut: types "x" if a text field in the page has focus; pick a safer key if
             // that ever bites.
             if input::poke(&w, input::Poke::KeyX).is_ok() {
-                state = video::state(&mut bridge, &w, video::action(MediaButton::PlayPause));
+                let play = video::action(MediaButton::PlayPause);
+                state = video::state(&mut bridge, &w, &mark, false, play);
             }
         }
-        // Scrolled away, page changed, browser busy: keep the last crop and try again.
+        // Scrolled away, browser busy: keep the last crop and try again.
         let Ok(state) = state else { continue };
+        let Some(state) = state else {
+            // The crop would show whatever tab is in front now.
+            DispatchQueue::main().exec_async(move || {
+                SESSIONS.with_borrow(|s| s.get(&session).map(|p| p.set_notice(Some(AWAY))));
+            });
+            continue;
+        };
         let moved = state.crop(w.bounds);
         let new_crop = (moved != crop).then_some(moved);
         crop = moved;
@@ -560,11 +582,14 @@ fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Recei
                         let _ = panel.set_crop(Some(r));
                     }
                     panel.set_media_state(state.paused, state.muted, &clock);
+                    panel.set_notice(None);
                 }
             })
         });
     }
 }
+
+const AWAY: &str = "Video tab is in the background.\nBring it to the front to see it here.";
 
 /// Finds a window on the current desktop first, then on other desktops: started from a
 /// fullscreen terminal, the window you want is usually on another Space.
