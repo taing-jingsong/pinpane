@@ -6,6 +6,10 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
+Pick a window by clicking it, and tab completion for the command line.
+
 ### Added
 
 - `--pick` (on `open` and `video`), "Pick a Window…" in the menu bar and "Pick a window" in the
@@ -178,7 +182,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/OWNER/pinpane/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OWNER/pinpane/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/OWNER/pinpane/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/OWNER/pinpane/compare/v0.2.0...v0.3.0
