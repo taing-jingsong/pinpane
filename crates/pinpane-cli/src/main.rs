@@ -9,6 +9,8 @@ mod daemon;
 mod debug;
 #[cfg(target_os = "macos")]
 mod ipc;
+#[cfg(target_os = "macos")]
+mod video;
 
 use std::process::ExitCode;
 
@@ -91,6 +93,10 @@ struct OpenArgs {
     /// Maximum initial height, in points
     #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
     height: f64,
+    /// Show only the video playing in a Chromium browser window (needs the browser's View >
+    /// Developer > Allow JavaScript from Apple Events)
+    #[arg(long, conflicts_with = "crop")]
+    video: bool,
     #[command(flatten)]
     look: Look,
 }
@@ -288,6 +294,7 @@ fn run(command: Command) -> Result<(), Error> {
                 first: args.first,
                 width: args.width,
                 height: args.height,
+                video: args.video,
             })?;
             // A refused setting (e.g. a crop outside the window) fails the whole open.
             if let Err(e) = set_look(s.id, args.look) {
@@ -439,20 +446,22 @@ fn doctor() -> Result<(), Error> {
 /// Chromium switch that keeps a hidden window drawing; without it videos freeze (spike E10).
 const KEEP_DRAWING: &str = "--disable-backgrounding-occluded-windows";
 
+/// App names of Chromium browsers (`doctor`, `open --video`).
+const CHROMIUM: [&str; 6] = [
+    "Google Chrome",
+    "Brave Browser",
+    "Microsoft Edge",
+    "Arc",
+    "Chromium",
+    "Vivaldi",
+];
+
 /// Running Chromium browsers in `ps -axo command=` output, and whether each has [`KEEP_DRAWING`].
 fn chromium_browsers(ps: &str) -> Vec<(&'static str, bool)> {
-    const NAMES: [&str; 6] = [
-        "Google Chrome",
-        "Brave Browser",
-        "Microsoft Edge",
-        "Arc",
-        "Chromium",
-        "Vivaldi",
-    ];
     let mut found: Vec<(&str, bool)> = vec![];
     // Helper processes carry `--type=`; only the main process has the browser's switches.
     for line in ps.lines().filter(|l| !l.contains(" --type=")) {
-        for name in NAMES {
+        for name in CHROMIUM {
             let exe = format!("/{name}.app/Contents/MacOS/{name}");
             let Some(at) = line.find(&exe) else { continue };
             let rest = &line[at + exe.len()..];

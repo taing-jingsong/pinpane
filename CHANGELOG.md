@@ -14,6 +14,10 @@ All notable changes to Pinpane are listed here. The format follows
 - `pinpane doctor` lists running Chromium browsers (Chrome, Brave, Edge, Arc, Chromium, Vivaldi)
   and warns when one was started without `--disable-backgrounding-occluded-windows`: without it,
   a floating video freezes about 2 minutes after the browser window is hidden.
+- `pinpane open --video` floats only the video playing in a Chromium browser window, found
+  through the browser's "Allow JavaScript from Apple Events" setting. Measured once at open: the
+  crop does not follow later scrolling or resizing. Copy-protected (DRM) video, pages without a
+  video and other browsers are refused with a clear message.
 
 ## [0.4.0] - 2026-12-23
 

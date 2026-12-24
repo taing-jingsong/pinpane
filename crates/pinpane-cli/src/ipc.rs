@@ -34,6 +34,9 @@ pub enum Command {
         first: bool,
         width: f64,
         height: f64,
+        /// Crop to the video in a Chromium browser window (`video.rs`).
+        #[serde(default)]
+        video: bool,
     },
     /// Replies `[SessionInfo]`.
     Sessions,
@@ -241,7 +244,8 @@ mod tests {
                 target: Target::App("Safari".into()),
                 first: false,
                 width: 400.0,
-                height: 300.0
+                height: 300.0,
+                video: false
             }
         );
 

@@ -209,6 +209,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             first,
             width,
             height,
+            video,
         } => {
             // The CLI checks this too; NaN or tiny sizes would make a broken window.
             if !(width >= 50.0 && height >= 50.0) {
@@ -221,7 +222,23 @@ fn handle(command: Command) -> Result<Value, Error> {
                 Target::App(app) => find(&Selector::App(app), first)?,
                 Target::Title(title) => find(&Selector::Title(title), first)?,
             };
-            to_json(on_main(move || open(id, width, height))?)
+            // Before the window opens, so a page without a video opens nothing. Off the main
+            // thread: osascript takes 0.2 s, more on first use.
+            let crop = match video {
+                true => Some(crate::video::crop(&macos::window_info(id)?)?),
+                false => None,
+            };
+            to_json(on_main(move || {
+                let info = open(id, width, height)?;
+                if let Some(r) = crop
+                    && let Err(e) = SESSIONS.with_borrow(|s| s[&info.id].set_crop(Some(r)))
+                {
+                    let panel = SESSIONS.with_borrow_mut(|s| s.remove(&info.id));
+                    drop(panel); // after the borrow: dropping closes the window
+                    return Err(e);
+                }
+                Ok(info)
+            })?)
         }
         Command::Sessions => to_json(on_main(|| {
             SESSIONS.with_borrow(|s| {
