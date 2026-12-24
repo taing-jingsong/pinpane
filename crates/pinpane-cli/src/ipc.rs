@@ -35,9 +35,12 @@ pub enum Command {
         first: bool,
         width: f64,
         height: f64,
-        /// Crop to the video in a Chromium browser window (`video.rs`).
+        /// Float the video in a Chromium browser window (`video.rs`): through Picture in
+        /// Picture, or with `no_pip` by cropping the browser window.
         #[serde(default)]
         video: bool,
+        #[serde(default)]
+        no_pip: bool,
     },
     /// Replies `[SessionInfo]`.
     Sessions,
@@ -253,7 +256,8 @@ mod tests {
                 first: false,
                 width: 400.0,
                 height: 300.0,
-                video: false
+                video: false,
+                no_pip: false
             }
         );
 

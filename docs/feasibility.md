@@ -265,7 +265,12 @@ E10 fixture in tab 1, a plain page in tab 2, Chrome on another desktop than the 
    Floating the PiP window with Pinpane adds every desktop, fullscreen apps and Pinpane's
    controls: the combination gives "Picture in Picture that follows you".
 3. Sharpness is limited by the PiP window's size (captured at its pixels).
-4. Not tested: Brave/YouTube, PiP without the launch switch (expected to freeze like E10),
+4. Starting from a tab that isn't in front: ❌. Switching to it with Apple Events while the
+   browser is in the background leaves keyboard focus outside every page (background keys reach
+   no tab), so the gesture doesn't count; bringing the browser forward would pull the user to its
+   desktop. Pinpane names the tab instead. The same lost focus follows a scripted "new tab".
+   Brave/YouTube from the front tab: ✅ (user test, 2026-12-24).
+5. Not tested: PiP without the launch switch (expected to freeze like E10),
    resizing the PiP window from Pinpane, controlling the video while its tab is in the
    background (Apple Events JavaScript currently targets the active tab).
 

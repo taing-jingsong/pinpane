@@ -164,7 +164,7 @@ pub fn responsible_process() -> String {
 pub fn js(id: u64, code: &str) -> Result<(), pinpane_core::Error> {
     let w = pinpane_core::macos::window_info(pinpane_core::WindowId(id))?;
     let start = std::time::Instant::now();
-    let out = crate::video::Bridge::default().run_js(&w, code)?;
+    let out = crate::video::Bridge::default().run_js(&w, None, code)?.0;
     println!("{out} ({} ms)", start.elapsed().as_millis());
     Ok(())
 }

@@ -131,6 +131,7 @@ fn float(video: bool) -> Result<(), Error> {
     match crate::find("", video, false)? {
         Some(id) => {
             let size = crate::DEFAULT_SIZE;
+            let video = video.then_some(true); // through Picture in Picture
             crate::open(Target::Id(id), video, size, size, crate::Look::default())
         }
         None => Ok(()),

@@ -4,8 +4,11 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use std::time::Duration;
+
 use pinpane_core::macos::overlay::MediaButton;
-use pinpane_core::{Error, Rect, WindowInfo};
+use pinpane_core::macos::{self, input};
+use pinpane_core::{Error, Rect, WindowId, WindowInfo};
 
 /// Runs `MARK` (sets or checks the page's mark, see [`state`]; "away" when it's not there), picks
 /// the largest visible `<video>` in the viewport, runs `ACTION` on it (`v`; may set `b`), and
@@ -39,6 +42,9 @@ pub struct State {
     duration: Option<f64>,
     /// `play()` was refused: the page has had no user interaction yet (spike E11).
     pub blocked: bool,
+    /// The tab that answered.
+    #[serde(skip)]
+    pub tab: TabId,
 }
 
 impl State {
@@ -79,12 +85,13 @@ pub fn action(button: MediaButton) -> &'static str {
 /// Finds the video in `w`'s active tab, runs `action` on it (see [`action`]; "" for none) and
 /// returns its state. Fails for other browsers, pages without a visible video and DRM video.
 ///
-/// The page carries a mark, `mark`, so a tab switch can be noticed: with `claim` the page gets
-/// it; without, `None` when the active tab doesn't have it (another tab is in front, or the page
-/// was left), and `action` doesn't run.
+/// Asks `tab`, or else `w`'s active tab. The page carries a mark, `mark`, so a tab switch can be
+/// noticed: with `claim` the page gets it; without, `None` when the tab doesn't have it (another
+/// tab is in front, or the page was left), and `action` doesn't run.
 pub fn state(
     bridge: &mut Bridge,
     w: &WindowInfo,
+    tab: Option<TabId>,
     mark: &str,
     claim: bool,
     action: &str,
@@ -101,22 +108,94 @@ pub fn state(
         false => format!("if (window.__pinpane !== '{mark}') return 'away'"),
     };
     let script = SCRIPT.replace("MARK", &mark).replace("ACTION", action);
-    match bridge.run_js(w, &script)?.as_str() {
+    let (answer, answered) = bridge.run_js(w, tab.clone(), &script)?;
+    match answer.as_str() {
         "away" => Ok(None),
         "drm" => Err(Error::Platform(
             "this video is copy-protected (DRM): macOS blanks it in captures, so it can't float"
                 .into(),
         )),
-        "none" => Err(Error::Platform(format!(
-            "no visible video in the active tab of {} (videos inside embedded players are not \
-             seen yet)",
-            w.app_name
-        ))),
+        "none" => {
+            // The browser only lets the tab in front start Picture in Picture (spike E13).
+            let elsewhere = match tab {
+                None => bridge.tabs_where(w, HAS_VIDEO).unwrap_or_default(),
+                Some(_) => vec![],
+            };
+            Err(Error::Platform(match elsewhere.first() {
+                Some(title) => format!(
+                    "the video is in another tab (\"{title}\"): bring that tab to the front, \
+                     then try again"
+                ),
+                None => format!(
+                    "no visible video in the active tab of {} (videos inside embedded players \
+                     are not seen yet)",
+                    w.app_name
+                ),
+            }))
+        }
         json => serde_json::from_str(json)
-            .map(Some)
+            .map(|s| Some(State { tab: answered, ..s }))
             .map_err(|e| Error::Platform(format!("unexpected answer from the page ({e}): {json}"))),
     }
 }
+
+/// Opens the browser's Picture in Picture for the video in `tab` and returns the PiP window
+/// (spike E13). The browser allows it only after a user gesture: one background key press.
+pub fn start_pip(
+    bridge: &mut Bridge,
+    w: &WindowInfo,
+    tab: TabId,
+    mark: &str,
+) -> Result<WindowId, Error> {
+    let theirs = |all: Vec<WindowInfo>| {
+        all.into_iter()
+            .filter(|x| x.process_id == w.process_id)
+            .collect::<Vec<_>>()
+    };
+    let before: Vec<u64> = theirs(macos::list_windows(true)?)
+        .iter()
+        .map(|x| x.id.0)
+        .collect();
+    // shortcut: types "x" if a text field in the page has focus; pick a safer key if it bites.
+    input::poke(w, input::Poke::KeyX)?;
+    // The key must reach the page before the request, or it doesn't count as a gesture.
+    std::thread::sleep(Duration::from_millis(200));
+    state(bridge, w, Some(tab.clone()), mark, false, PIP)?;
+    let mut pip = None;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(100));
+        // Ask the page: the browser keeps an old PiP window around (hidden) and reuses it.
+        let (in_pip, _) = bridge.run_js(w, Some(tab.clone()), IN_PIP)?;
+        if in_pip != "true" {
+            continue;
+        }
+        let now = theirs(macos::list_windows(true)?);
+        pip = now
+            .iter()
+            .find(|x| !before.contains(&x.id.0))
+            .or_else(|| now.iter().find(|x| x.title == "Picture in Picture"))
+            .map(|x| x.id);
+        if pip.is_some() {
+            break;
+        }
+    }
+    pip.ok_or_else(|| {
+        Error::Platform(format!(
+            "{} did not open Picture in Picture for this video. Click the video once in the \
+             browser (Picture in Picture needs the page to have had a click or key press), then \
+             try again; or use --no-pip to crop the browser window instead",
+            w.app_name
+        ))
+    })
+}
+
+const PIP: &str = "v.requestPictureInPicture().catch(() => {})";
+/// "yes" on a page with a video that is playing or has played.
+const HAS_VIDEO: &str =
+    "[...document.querySelectorAll('video')].some(v => v.currentTime > 0) ? 'yes' : 'no'";
+const IN_PIP: &str = "String(!!document.pictureInPictureElement)";
+/// Leaves Picture in Picture, if this page is in it (no video needed).
+pub const LEAVE_PIP: &str = "document.pictureInPictureElement && document.exitPictureInPicture()";
 
 /// CSS pixels in the viewport → points from the window's top-left. The page zoom is the window
 /// width over the viewport width; everything above the viewport is browser toolbar.
@@ -132,8 +211,11 @@ fn to_crop(window: Rect, [x, y, width, height]: [f64; 4], iw: f64, ih: f64) -> R
 }
 
 /// JavaScript for Automation run by one long-lived `osascript`: reads one request per line
-/// (`{"app","x","y","w","h","code"}`), runs `code` in the active tab of the app's window with those
-/// bounds, and answers one line: `{"ok": result}` or `{"err": message, "num": error number}`.
+/// (`{"app","x","y","w","h","code"}`, plus `"win","tab"` to address a tab by the browser's own
+/// ids), runs `code` in that tab or else in the active tab of the app's window with those bounds,
+/// and answers one line: `{"ok": result, "win", "tab"}` or `{"err": message, "num": error number}`.
+/// With `"scan": true`, runs `code` in every tab of the window instead and answers the titles of
+/// the tabs where it returned "yes", as a JSON list in `ok`.
 const BRIDGE: &str = r#"ObjC.import('Foundation');
 function run() {
   const input = $.NSFileHandle.fileHandleWithStandardInput;
@@ -149,13 +231,29 @@ function run() {
       let reply;
       try {
         const q = JSON.parse(line);
-        const w = Application(q.app).windows().find(w => {
-          const b = w.bounds();
-          return b.x == q.x && b.y == q.y && b.width == q.w && b.height == q.h;
-        });
-        if (!w) throw new Error('no ' + q.app + ' window at that position');
-        const r = w.activeTab.execute({javascript: q.code});
-        reply = {ok: r == null ? '' : String(r)};
+        const app = Application(q.app);
+        let w, t;
+        if (q.tab) {
+          w = app.windows.byId(q.win);
+          t = w.tabs.byId(q.tab);
+        } else {
+          w = app.windows().find(w => {
+            const b = w.bounds();
+            return b.x == q.x && b.y == q.y && b.width == q.w && b.height == q.h;
+          });
+          if (!w) throw new Error('no ' + q.app + ' window at that position');
+          t = w.activeTab;
+        }
+        if (q.scan) {
+          const found = [];
+          for (const each of w.tabs()) {
+            try { if (each.execute({javascript: q.code}) === 'yes') found.push(each.title()); } catch (e) {}
+          }
+          reply = {ok: JSON.stringify(found)};
+        } else {
+          const r = t.execute({javascript: q.code});
+          reply = {ok: r == null ? '' : String(r), win: w.id(), tab: t.id()};
+        }
       } catch (e) {
         reply = {err: String(e.message || e), num: e.errorNumber || 0};
       }
@@ -163,6 +261,9 @@ function run() {
     }
   }
 }"#;
+
+/// A browser tab, by the browser's own window and tab ids (text; stable while it exists).
+pub type TabId = (String, String);
 
 /// Runs JavaScript in browser tabs through one `osascript` process, started on first use and
 /// again after it dies, so each call costs an Apple Event instead of a process launch.
@@ -182,17 +283,56 @@ impl Drop for Bridge {
 struct Reply {
     ok: Option<String>,
     #[serde(default)]
+    win: String,
+    #[serde(default)]
+    tab: String,
+    #[serde(default)]
     err: String,
     #[serde(default)]
     num: i64,
 }
 
 impl Bridge {
-    /// Runs `code` in the active tab of the browser window `w` and returns its result as text.
-    /// The window is found by its bounds, since the browser's own window ids are not CGWindowIDs.
-    pub fn run_js(&mut self, w: &WindowInfo, code: &str) -> Result<String, Error> {
+    /// Runs `code` in `tab`, or else in the active tab of the browser window `w`, and returns
+    /// its result as text, with the tab it ran in. The window is found by its bounds, since the
+    /// browser's own window ids are not CGWindowIDs.
+    pub fn run_js(
+        &mut self,
+        w: &WindowInfo,
+        tab: Option<TabId>,
+        code: &str,
+    ) -> Result<(String, TabId), Error> {
+        match self.request(w, tab.clone(), code, false) {
+            // Seen on the first call after Pinpane was re-signed, and while a PiP window closes:
+            // the browser briefly lists no matching window.
+            Err(Error::Platform(e)) if e.contains("window at that position") => {
+                std::thread::sleep(Duration::from_millis(300));
+                self.request(w, tab, code, false)
+            }
+            other => other,
+        }
+    }
+
+    /// Titles of the tabs in browser window `w` where `code` returns "yes".
+    pub fn tabs_where(&mut self, w: &WindowInfo, code: &str) -> Result<Vec<String>, Error> {
+        let (titles, _) = self.request(w, None, code, true)?;
+        serde_json::from_str(&titles)
+            .map_err(|e| Error::Platform(format!("osascript answered {titles:?} ({e})")))
+    }
+
+    fn request(
+        &mut self,
+        w: &WindowInfo,
+        tab: Option<TabId>,
+        code: &str,
+        scan: bool,
+    ) -> Result<(String, TabId), Error> {
         let b = w.bounds;
+        let (win, tab) = tab.unwrap_or_default();
         let mut line = serde_json::json!({
+            "scan": scan,
+            "win": win,
+            "tab": tab,
             "app": w.app_name,
             "x": b.x as i64,
             "y": b.y as i64,
@@ -212,7 +352,7 @@ impl Bridge {
         let denied = reply.num == -1743 || reply.err.contains("Not authorized");
         let js_off = reply.num == 12 || reply.err.contains("turned off");
         match (reply.ok, reply.num) {
-            (Some(ok), _) => Ok(ok),
+            (Some(ok), _) => Ok((ok, (reply.win, reply.tab))),
             _ if denied => Err(Error::Platform(format!(
                 "Pinpane may not control {app}. Allow it in System Settings → Privacy & Security \
                  → Automation → Pinpane → {app}"

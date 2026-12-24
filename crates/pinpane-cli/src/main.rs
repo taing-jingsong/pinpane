@@ -108,6 +108,10 @@ struct OpenArgs {
     /// Developer > Allow JavaScript from Apple Events)
     #[arg(long, conflicts_with = "crop")]
     video: bool,
+    /// With --video: crop the browser window to the video instead of using Picture in Picture
+    /// (shows the tab in front, so switching tabs hides the video)
+    #[arg(long, conflicts_with = "crop")]
+    no_pip: bool,
     #[command(flatten)]
     look: Look,
 }
@@ -442,14 +446,15 @@ fn open_args(args: OpenArgs, video: bool) -> Result<(), Error> {
             None => return Ok(()), // cancelled in the list
         },
     };
+    let video = video.then_some(!args.no_pip);
     open(target, video, args.width, args.height, args.look)
 }
 
-/// Floats `target` and prints its session.
+/// Floats `target` and prints its session. `video`: `Some(pip)` for its video only.
 #[cfg(target_os = "macos")]
 fn open(
     target: ipc::Target,
-    video: bool,
+    video: Option<bool>,
     width: f64,
     height: f64,
     look: Look,
@@ -459,7 +464,8 @@ fn open(
         first: false,
         width,
         height,
-        video,
+        video: video.is_some(),
+        no_pip: video == Some(false),
     })?;
     // A refused setting (e.g. a crop outside the window) fails the whole open.
     if let Err(e) = set_look(s.id, look) {

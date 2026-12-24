@@ -288,6 +288,7 @@ fn open_in_background(id: WindowId, video: bool) {
             width: size,
             height: size,
             video,
+            no_pip: false,
         }) {
             DispatchQueue::main().exec_async(move || menubar::alert(&e.to_string()));
         }
@@ -354,6 +355,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             width,
             height,
             video,
+            no_pip,
         } => {
             // The CLI checks this too; NaN or tiny sizes would make a broken window.
             if !(width >= 50.0 && height >= 50.0) {
@@ -368,30 +370,24 @@ fn handle(command: Command) -> Result<Value, Error> {
             };
             // Before the window opens, so a page without a video opens nothing. Off the main
             // thread: osascript takes 0.2 s, more on first use.
-            let video = match video {
+            let (id, video) = match video {
                 true => {
-                    let w = macos::window_info(id)?;
-                    // Unique per open, so a tab floated before doesn't count as this one.
-                    let mark = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_nanos())
-                        .to_string();
-                    let mut bridge = video::Bridge::default();
-                    let state = video::state(&mut bridge, &w, &mark, true, "")?;
-                    let crop = state.expect("claiming never answers away").crop(w.bounds);
-                    Some((w, crop, mark))
+                    let v = video_source(id, !no_pip)?;
+                    (v.pip.unwrap_or(id), Some(v))
                 }
-                false => None,
+                false => (id, None),
             };
             to_json(on_main(move || {
                 let info = open(id, width, height)?;
-                let Some((w, crop, mark)) = video else {
+                let Some(v) = video else {
                     return Ok(info);
                 };
                 let (tx, rx) = mpsc::channel();
                 let added = SESSIONS.with_borrow(|s| {
                     let panel = &s[&info.id];
-                    panel.set_crop(Some(crop))?;
+                    if v.pip.is_none() {
+                        panel.set_crop(Some(v.crop))?;
+                    }
                     panel.set_media(Box::new(move |button| {
                         let _ = tx.send(button);
                     }))
@@ -401,7 +397,7 @@ fn handle(command: Command) -> Result<Value, Error> {
                     drop(panel); // after the borrow: dropping closes the window
                     return Err(e);
                 }
-                std::thread::spawn(move || follow_video(info.id, w, crop, mark, rx));
+                std::thread::spawn(move || follow_video(info.id, v, rx));
                 Ok(SessionInfo {
                     video: true,
                     ..info
@@ -523,16 +519,71 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
     })
 }
 
-/// Session thread of `open --video`: runs media bar clicks, and once a second moves the crop
-/// after the video and updates the bar. Ends when the session closes.
-fn follow_video(
-    session: u32,
-    mut w: WindowInfo,
-    mut crop: Rect,
+/// The video a `--video` session shows.
+struct VideoSource {
+    /// The browser window holding the video's tab.
+    browser: WindowInfo,
+    tab: video::TabId,
+    /// Set on the page, to notice when another tab is in front (crop mode).
     mark: String,
-    rx: mpsc::Receiver<MediaButton>,
-) {
+    /// The video in the browser window, in crop mode.
+    crop: Rect,
+    /// The browser's Picture in Picture window showing the video, in PiP mode.
+    pip: Option<WindowId>,
+}
+
+/// Off the main thread: finds the video in browser window `id` and, with `pip`, opens it in
+/// Picture in Picture. Before the floating window opens, so a page without a video opens nothing.
+fn video_source(id: WindowId, pip: bool) -> Result<VideoSource, Error> {
+    let browser = macos::window_info(id)?;
+    // Unique per open, so a tab floated before doesn't count as this one.
+    let mark = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+        .to_string();
     let mut bridge = video::Bridge::default();
+    let state = video::state(&mut bridge, &browser, None, &mark, true, "")?
+        .expect("claiming never answers away");
+    let pip = match pip {
+        true => Some(video::start_pip(
+            &mut bridge,
+            &browser,
+            state.tab.clone(),
+            &mark,
+        )?),
+        false => None,
+    };
+    Ok(VideoSource {
+        crop: state.crop(browser.bounds),
+        tab: state.tab,
+        browser,
+        mark,
+        pip,
+    })
+}
+
+/// Session thread of `open --video`: runs media bar clicks, and once a second updates the bar
+/// and, in crop mode, moves the crop after the video. Ends when the session closes, leaving
+/// Picture in Picture.
+fn follow_video(session: u32, v: VideoSource, rx: mpsc::Receiver<MediaButton>) {
+    let mut bridge = video::Bridge::default();
+    follow(session, &v, &rx, &mut bridge);
+    if v.pip.is_some() {
+        let _ = bridge.run_js(&v.browser, Some(v.tab.clone()), video::LEAVE_PIP);
+    }
+}
+
+fn follow(
+    session: u32,
+    v: &VideoSource,
+    rx: &mpsc::Receiver<MediaButton>,
+    bridge: &mut video::Bridge,
+) {
+    let mark = &v.mark;
+    let (mut w, mut crop) = (v.browser.clone(), v.crop);
+    // PiP shows the video whatever tab is in front: talk to its tab. A crop shows the active
+    // tab: ask that one, and notice when it isn't the video's.
+    let tab = v.pip.map(|_| v.tab.clone());
     loop {
         let button = match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(b) => Some(b),
@@ -550,7 +601,7 @@ fn follow_video(
             Err(_) => continue,
         }
         let action = button.map_or("", video::action);
-        let mut state = video::state(&mut bridge, &w, &mark, false, action);
+        let mut state = video::state(bridge, &w, tab.clone(), mark, false, action);
         if let Ok(Some(s)) = &state
             && s.blocked
         {
@@ -559,7 +610,7 @@ fn follow_video(
             // that ever bites.
             if input::poke(&w, input::Poke::KeyX).is_ok() {
                 let play = video::action(MediaButton::PlayPause);
-                state = video::state(&mut bridge, &w, &mark, false, play);
+                state = video::state(bridge, &w, tab.clone(), mark, false, play);
             }
         }
         // Scrolled away, browser busy: keep the last crop and try again.
@@ -572,7 +623,7 @@ fn follow_video(
             continue;
         };
         let moved = state.crop(w.bounds);
-        let new_crop = (moved != crop).then_some(moved);
+        let new_crop = (tab.is_none() && moved != crop).then_some(moved);
         crop = moved;
         let clock = state.clock();
         DispatchQueue::main().exec_async(move || {

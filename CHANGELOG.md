@@ -38,6 +38,12 @@ All notable changes to Pinpane are listed here. The format follows
 - When a `--video` window's tab goes to the background, the floating window says so instead of
   showing the tab now in front, and media buttons do nothing until the tab is back.
 - Picture in Picture windows (and other titled floating windows) can be listed and floated.
+- `--video` (and `pinpane video`, Float Video in both menus) now opens the browser's Picture in
+  Picture and floats that: only the video, still playing when you switch tabs, on every desktop.
+  Media controls reach the video's tab whichever tab is in front, and closing the floating
+  window leaves Picture in Picture. `--no-pip` crops the browser window as before. When the
+  video is in a tab that isn't in front, Pinpane names that tab (browsers only let the tab in
+  front start Picture in Picture).
 
 ### Fixed
 
