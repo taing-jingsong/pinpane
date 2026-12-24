@@ -13,10 +13,11 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventModifierFlags, NSEventType,
-    NSFloatingWindowLevel, NSImage, NSPanel, NSResponder, NSRunningApplication, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowDidMoveNotification, NSWindowSharingType,
-    NSWindowStyleMask, NSWindowWillCloseNotification,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventModifierFlags,
+    NSEventType, NSFloatingWindowLevel, NSFont, NSImage, NSImageView, NSPanel, NSResponder,
+    NSRunningApplication, NSTextField, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
+    NSWindowWillCloseNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -34,12 +35,43 @@ pub type OnClose = Arc<dyn Fn(Option<Error>) + Send + Sync>;
 /// Runs when a window subclass below is clicked; set once, after the session exists.
 type Action = OnceCell<Box<dyn Fn()>>;
 type EventAction = OnceCell<Box<dyn Fn(&NSEvent)>>;
+type MediaAction = Box<dyn Fn(MediaButton)>;
 
 struct PanelActions {
     minimize: Action,
     double_click: Action,
     command_click: EventAction,
     scroll: EventAction,
+    /// Media bar buttons (`Panel::set_media`), and the bar, to hit-test clicks.
+    media: OnceCell<(MediaAction, Retained<NSView>)>,
+}
+
+/// A button of the media bar, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaButton {
+    Back,
+    PlayPause,
+    Forward,
+    Mute,
+}
+const MEDIA_BUTTONS: [MediaButton; 4] = [
+    MediaButton::Back,
+    MediaButton::PlayPause,
+    MediaButton::Forward,
+    MediaButton::Mute,
+];
+/// Media bar height and button width, in points.
+const BAR: f64 = 32.0;
+const BUTTON: f64 = 32.0;
+/// How long the media bar stays after the pointer leaves.
+const BAR_LINGER: Duration = Duration::from_secs(2);
+
+/// SF Symbol image, or `None` on a system without it.
+fn symbol(name: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        Some(&NSString::from_str(name)),
+    )
 }
 
 define_class!(
@@ -71,6 +103,17 @@ define_class!(
                     .is_some_and(|v| event.locationInWindow().y < v.frame().size.height)
             };
             let actions = self.ivars();
+            // Media bar buttons come first: a click there must not drag, jump or press.
+            if event.r#type() == NSEventType::LeftMouseDown
+                && let Some((action, bar)) = actions.media.get()
+                && !bar.isHidden()
+            {
+                let p = event.locationInWindow();
+                if p.y < BAR && p.x < BUTTON * MEDIA_BUTTONS.len() as f64 {
+                    action(MEDIA_BUTTONS[(p.x / BUTTON) as usize]);
+                    return;
+                }
+            }
             match event.r#type() {
                 NSEventType::LeftMouseDown
                     if event.modifierFlags().contains(NSEventModifierFlags::Command)
@@ -280,6 +323,16 @@ struct Inner {
     callbacks: Cell<u64>,
     /// Watchdog checks in a row that found the source gone.
     gone: Cell<u8>,
+    media: OnceCell<MediaBar>,
+}
+
+/// Play/pause, seek and mute over a video, shown while the pointer is over the window.
+struct MediaBar {
+    play: Retained<NSImageView>,
+    mute: Retained<NSImageView>,
+    time: Retained<NSTextField>,
+    /// Shows and hides the bar.
+    hover: Retained<NSTimer>,
 }
 
 impl Inner {
@@ -400,6 +453,9 @@ pub struct Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         self.watchdog.invalidate();
+        if let Some(bar) = self.inner.media.get() {
+            bar.hover.invalidate();
+        }
         // Remove the observers first, so closing here is not reported as a user close.
         for observer in &self.observers {
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
@@ -439,6 +495,107 @@ impl Panel {
         Ok(())
     }
 
+    /// Adds a media bar along the bottom, shown while the pointer is over the window.
+    /// `on_button` runs on the main thread when a button is clicked. Once per panel.
+    pub fn set_media(&self, on_button: Box<dyn Fn(MediaButton)>) -> Result<(), Error> {
+        let mtm = MainThreadMarker::new()
+            .ok_or_else(|| Error::Platform("set_media must run on the main thread".into()))?;
+        let panel = &self.inner.panel;
+        let view = panel
+            .contentView()
+            .ok_or_else(|| Error::Platform("panel has no content view".into()))?;
+        let width = view.frame().size.width;
+        let bar = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, BAR)),
+        );
+        bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        bar.setWantsLayer(true);
+        if let Some(layer) = bar.layer() {
+            layer.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.55).CGColor()));
+        }
+        let mut icons = vec![];
+        for (i, name) in [
+            "gobackward.10",
+            "play.fill",
+            "goforward.10",
+            "speaker.wave.2.fill",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let icon = NSImageView::new(mtm);
+            icon.setImage(symbol(name).as_deref());
+            icon.setContentTintColor(Some(&NSColor::whiteColor()));
+            icon.setFrame(NSRect::new(
+                NSPoint::new(i as f64 * BUTTON + 6.0, 6.0),
+                NSSize::new(BUTTON - 12.0, BAR - 12.0),
+            ));
+            bar.addSubview(&icon);
+            icons.push(icon);
+        }
+        let left = BUTTON * MEDIA_BUTTONS.len() as f64 + 4.0;
+        let time = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        time.setTextColor(Some(&NSColor::whiteColor()));
+        time.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        time.setFrame(NSRect::new(
+            NSPoint::new(left, 8.0),
+            NSSize::new((width - left - 6.0).max(0.0), 16.0),
+        ));
+        time.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        bar.addSubview(&time);
+        bar.setHidden(true);
+        view.addSubview(&bar);
+
+        // shortcut: polls the pointer 7 times a second instead of a tracking area (simple and
+        // works for a panel that is never key); switch if it ever shows up in CPU use.
+        let (weak, shown) = (Rc::downgrade(&self.inner), Cell::new(None::<Instant>));
+        let watch = bar.clone();
+        let check = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let Some(inner) = weak.upgrade() else { return };
+            let (p, f) = (NSEvent::mouseLocation(), inner.panel.frame());
+            let inside = inner.panel.isVisible()
+                && (f.origin.x..f.origin.x + f.size.width).contains(&p.x)
+                && (f.origin.y..f.origin.y + f.size.height).contains(&p.y);
+            if inside {
+                shown.set(Some(Instant::now()));
+            }
+            watch.setHidden(!shown.get().is_some_and(|t| t.elapsed() < BAR_LINGER));
+        });
+        let hover =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.15, true, &check) };
+        let Ok([_, play, _, mute]) = <[_; 4]>::try_from(icons) else {
+            unreachable!("one icon per button")
+        };
+        let _ = panel.ivars().media.set((on_button, bar));
+        let bar = MediaBar {
+            play,
+            mute,
+            time,
+            hover,
+        };
+        if let Err(bar) = self.inner.media.set(bar) {
+            bar.hover.invalidate();
+            return Err(Error::Platform("the media bar is already set".into()));
+        }
+        Ok(())
+    }
+
+    /// Updates the media bar's icons and time text; does nothing without a bar.
+    pub fn set_media_state(&self, paused: bool, muted: bool, time: &str) {
+        if let Some(bar) = self.inner.media.get() {
+            bar.play
+                .setImage(symbol(if paused { "play.fill" } else { "pause.fill" }).as_deref());
+            let speaker = if muted {
+                "speaker.slash.fill"
+            } else {
+                "speaker.wave.2.fill"
+            };
+            bar.mute.setImage(symbol(speaker).as_deref());
+            bar.time.setStringValue(&NSString::from_str(time));
+        }
+    }
+
     /// With `true`, clicks pass through to the windows behind (F09).
     pub fn set_click_through(&self, on: bool) {
         self.inner.panel.setIgnoresMouseEvents(on);
@@ -470,6 +627,7 @@ pub fn open_panel(
         double_click: OnceCell::new(),
         command_click: OnceCell::new(),
         scroll: OnceCell::new(),
+        media: OnceCell::new(),
     });
     let panel: Retained<FloatingPanel> = unsafe {
         msg_send![super(panel), initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), size),
@@ -553,6 +711,7 @@ pub fn open_panel(
         source: source.clone(),
         callbacks: Cell::new(0),
         gone: Cell::new(0),
+        media: OnceCell::new(),
     });
     let weak = Rc::downgrade(&inner);
     let check = RcBlock::new(move |timer: NonNull<NSTimer>| {

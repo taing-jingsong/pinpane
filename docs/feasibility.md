@@ -152,6 +152,7 @@ and by saving frames straight from a Pinpane capture stream.
 | Same, Chrome started with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` | ✅ played for the whole 5-minute run | (no such option) ❌ |
 | Same, `--disable-backgrounding-occluded-windows` alone | ✅ played for the whole 5-minute run | – |
 | Brave / YouTube, seen through Pinpane | ❌ video area near-black, rest of the page drawn | – |
+| Same, Brave started with `--disable-backgrounding-occluded-windows` (user test, 2026-12-24) | ✅ video stays sharp and live while Brave is on another desktop or behind a fullscreen app | – |
 
 **Conclusions:**
 

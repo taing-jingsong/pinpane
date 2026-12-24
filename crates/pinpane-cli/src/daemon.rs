@@ -13,20 +13,22 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBeep};
 use pinpane_core::macos::hotkeys::{self, Hotkey};
-use pinpane_core::macos::{self, menubar, overlay};
-use pinpane_core::{Error, Selector, WindowId};
+use pinpane_core::macos::overlay::MediaButton;
+use pinpane_core::macos::{self, input, menubar, overlay};
+use pinpane_core::{Error, Rect, Selector, WindowId, WindowInfo};
 use serde_json::{Value, json};
 
 use crate::ipc::{
     self, Command, Crop, DoctorReport, MAX_LINE, Request, Response, SessionInfo, Target, VERSION,
 };
+use crate::video;
 
 thread_local! {
     /// Main thread only. Dropping a Panel closes its floating window.
@@ -224,19 +226,33 @@ fn handle(command: Command) -> Result<Value, Error> {
             };
             // Before the window opens, so a page without a video opens nothing. Off the main
             // thread: osascript takes 0.2 s, more on first use.
-            let crop = match video {
-                true => Some(crate::video::crop(&macos::window_info(id)?)?),
+            let video = match video {
+                true => {
+                    let w = macos::window_info(id)?;
+                    let crop = video::state(&w, "")?.crop(w.bounds);
+                    Some((w, crop))
+                }
                 false => None,
             };
             to_json(on_main(move || {
                 let info = open(id, width, height)?;
-                if let Some(r) = crop
-                    && let Err(e) = SESSIONS.with_borrow(|s| s[&info.id].set_crop(Some(r)))
-                {
+                let Some((w, crop)) = video else {
+                    return Ok(info);
+                };
+                let (tx, rx) = mpsc::channel();
+                let added = SESSIONS.with_borrow(|s| {
+                    let panel = &s[&info.id];
+                    panel.set_crop(Some(crop))?;
+                    panel.set_media(Box::new(move |button| {
+                        let _ = tx.send(button);
+                    }))
+                });
+                if let Err(e) = added {
                     let panel = SESSIONS.with_borrow_mut(|s| s.remove(&info.id));
                     drop(panel); // after the borrow: dropping closes the window
                     return Err(e);
                 }
+                std::thread::spawn(move || follow_video(info.id, w, crop, rx));
                 Ok(info)
             })?)
         }
@@ -338,6 +354,51 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
         window,
         bubble: false,
     })
+}
+
+/// Session thread of `open --video`: runs media bar clicks, and once a second moves the crop
+/// after the video and updates the bar. Ends when the session closes (its bar drops `rx`).
+fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Receiver<MediaButton>) {
+    loop {
+        let button = match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(b) => Some(b),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        // The browser window is found by its bounds, so follow it when it moves.
+        match macos::window_bounds(w.id) {
+            Ok(Some(bounds)) => w.bounds = bounds,
+            Ok(None) => return,
+            Err(_) => continue,
+        }
+        let mut state = video::state(&w, button.map_or("", video::action));
+        if let Ok(s) = &state
+            && s.blocked
+        {
+            // Unmuted play needs a user interaction first: a background key press counts.
+            // shortcut: types "x" if a text field in the page has focus; pick a safer key if
+            // that ever bites.
+            if input::poke(&w, input::Poke::KeyX).is_ok() {
+                state = video::state(&w, video::action(MediaButton::PlayPause));
+            }
+        }
+        // Scrolled away, page changed, browser busy: keep the last crop and try again.
+        let Ok(state) = state else { continue };
+        let moved = state.crop(w.bounds);
+        let new_crop = (moved != crop).then_some(moved);
+        crop = moved;
+        let clock = state.clock();
+        DispatchQueue::main().exec_async(move || {
+            SESSIONS.with_borrow(|s| {
+                if let Some(panel) = s.get(&session) {
+                    if let Some(r) = new_crop {
+                        let _ = panel.set_crop(Some(r));
+                    }
+                    panel.set_media_state(state.paused, state.muted, &clock);
+                }
+            })
+        });
+    }
 }
 
 /// Finds a window on the current desktop first, then on other desktops: started from a

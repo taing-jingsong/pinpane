@@ -18,6 +18,14 @@ All notable changes to Pinpane are listed here. The format follows
   through the browser's "Allow JavaScript from Apple Events" setting. Measured once at open: the
   crop does not follow later scrolling or resizing. Copy-protected (DRM) video, pages without a
   video and other browsers are refused with a clear message.
+- A `--video` floating window shows a media bar while the pointer is over it: back 10 s,
+  play/pause, forward 10 s, mute, and the time. Once a second Pinpane re-reads the page, so the
+  crop follows the video when the page scrolls or the browser window is resized.
+
+### Fixed
+
+- A crop is checked against the source window's current size, not its size when floating
+  started, so a window that grew can be cropped to its new area.
 
 ## [0.4.0] - 2026-12-23
 

@@ -165,6 +165,7 @@ pub struct Capture {
     _delegate: Option<Retained<StopObserver>>,
     pub stats: Arc<CaptureStats>,
     config: Retained<SCStreamConfiguration>,
+    window: WindowId,
     /// The window's size when capture started, in points.
     size: CGSize,
     /// Pixels per point.
@@ -185,7 +186,11 @@ impl Capture {
     /// Captures only `crop` (points from the window's top-left corner), or the whole window with
     /// `None`. Returns the captured size, in points.
     pub fn set_crop(&self, crop: Option<Rect>) -> Result<(f64, f64), Error> {
-        let CGSize { width, height } = self.size;
+        // The window may have been resized since capture started.
+        let (width, height) = match super::window_bounds(self.window) {
+            Ok(Some(b)) => (b.width, b.height),
+            _ => (self.size.width, self.size.height),
+        };
         let r = crop.unwrap_or(Rect {
             x: 0.0,
             y: 0.0,
@@ -238,7 +243,8 @@ pub fn start(
             scheduled: AtomicBool::new(false),
         })
     });
-    let window = find_window(window)?;
+    let id = window;
+    let window = find_window(id)?;
     // SCStream asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists. NSApplication
     // creates it in a full app; until spike E3 adds one, any CoreGraphics display call does.
     unsafe { super::CGMainDisplayID() };
@@ -281,6 +287,7 @@ pub fn start(
             _delegate: delegate,
             stats,
             config,
+            window: id,
             size: rect.size,
             scale,
         })

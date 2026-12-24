@@ -1,26 +1,79 @@
 //! `open --video`: ask a Chromium browser, through Apple Events JavaScript, where the video sits
-//! in its window (spike E11), and turn that into a crop.
+//! in its window (spike E11), turn that into a crop, and drive its media bar.
 
+use pinpane_core::macos::overlay::MediaButton;
 use pinpane_core::{Error, Rect, WindowInfo};
 
-/// Largest visible `<video>` in the viewport: "none", "drm", or "x,y,w,h,innerWidth,innerHeight"
-/// in CSS pixels.
-const FIND_VIDEO: &str = r#"(() => {
-  let best = null, area = 0;
-  for (const v of document.querySelectorAll('video')) {
-    const r = v.getBoundingClientRect();
+/// Picks the largest visible `<video>` in the viewport, runs `ACTION` on it (`v`; may set `b`),
+/// and returns "none", "drm", or [`State`] as JSON. Rect values are CSS pixels.
+const SCRIPT: &str = r#"(() => {
+  let v = null, rect = null, area = 0, b = false;
+  for (const e of document.querySelectorAll('video')) {
+    const r = e.getBoundingClientRect();
     const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
     const w = Math.min(r.right, innerWidth) - x, h = Math.min(r.bottom, innerHeight) - y;
-    if (w > 0 && h > 0 && w * h > area) { area = w * h; best = [v, x, y, w, h]; }
+    if (w > 0 && h > 0 && w * h > area) { area = w * h; v = e; rect = [x, y, w, h]; }
   }
-  if (!best) return 'none';
-  if (best[0].mediaKeys) return 'drm';
-  return [best[1], best[2], best[3], best[4], innerWidth, innerHeight].join(',');
+  if (!v) return 'none';
+  if (v.mediaKeys) return 'drm';
+  ACTION;
+  return JSON.stringify({rect, iw: innerWidth, ih: innerHeight, paused: v.paused,
+    muted: v.muted, time: v.currentTime, duration: v.duration, blocked: b});
 })()"#;
 
-/// The crop that shows only the video in `w`, measured once.
-/// shortcut: does not follow later scrolling or resizing; live follow comes with hover controls.
-pub fn crop(w: &WindowInfo) -> Result<Rect, Error> {
+/// The video, as the page reported it.
+#[derive(Debug, serde::Deserialize)]
+pub struct State {
+    rect: [f64; 4],
+    iw: f64,
+    ih: f64,
+    pub paused: bool,
+    pub muted: bool,
+    time: f64,
+    /// `None` for live streams (NaN and Infinity become null in JSON).
+    duration: Option<f64>,
+    /// `play()` was refused: the page has had no user interaction yet (spike E11).
+    pub blocked: bool,
+}
+
+impl State {
+    /// The crop that shows only the video in a window with `bounds`.
+    pub fn crop(&self, bounds: Rect) -> Rect {
+        to_crop(bounds, self.rect, self.iw, self.ih)
+    }
+
+    /// "1:23 / 4:56", or "1:23" for a live stream.
+    pub fn clock(&self) -> String {
+        let fmt = |t: f64| {
+            let t = t.max(0.0) as u64;
+            match (t / 3600, t / 60 % 60, t % 60) {
+                (0, m, s) => format!("{m}:{s:02}"),
+                (h, m, s) => format!("{h}:{m:02}:{s:02}"),
+            }
+        };
+        match self.duration {
+            Some(d) => format!("{} / {}", fmt(self.time), fmt(d)),
+            None => fmt(self.time),
+        }
+    }
+}
+
+/// JavaScript for a media bar button, acting on `v` (see [`SCRIPT`]).
+pub fn action(button: MediaButton) -> &'static str {
+    match button {
+        MediaButton::Back => "v.currentTime -= 10",
+        MediaButton::Forward => "v.currentTime += 10",
+        // A refused play() leaves `paused` set right away; the promise rejects later.
+        MediaButton::PlayPause => {
+            "if (v.paused) { v.play().catch(() => {}); b = v.paused } else v.pause()"
+        }
+        MediaButton::Mute => "v.muted = !v.muted",
+    }
+}
+
+/// Finds the video in `w`'s active tab, runs `action` on it (see [`action`]; "" for none) and
+/// returns its state. Fails for other browsers, pages without a visible video and DRM video.
+pub fn state(w: &WindowInfo, action: &str) -> Result<State, Error> {
     if !crate::CHROMIUM.contains(&w.app_name.as_str()) {
         return Err(Error::Platform(format!(
             "--video works with Chromium browsers ({}); {} is not one",
@@ -28,19 +81,18 @@ pub fn crop(w: &WindowInfo) -> Result<Rect, Error> {
             w.app_name
         )));
     }
-    let out = run_js(w, FIND_VIDEO)?;
-    let n: Vec<f64> = out.split(',').filter_map(|v| v.parse().ok()).collect();
-    match (out.as_str(), &n[..]) {
-        ("drm", _) => Err(Error::Platform(
+    match run_js(w, &SCRIPT.replace("ACTION", action))?.as_str() {
+        "drm" => Err(Error::Platform(
             "this video is copy-protected (DRM): macOS blanks it in captures, so it can't float"
                 .into(),
         )),
-        (_, &[x, y, width, height, iw, ih]) => Ok(to_crop(w.bounds, [x, y, width, height], iw, ih)),
-        _ => Err(Error::Platform(format!(
+        "none" => Err(Error::Platform(format!(
             "no visible video in the active tab of {} (videos inside embedded players are not \
              seen yet)",
             w.app_name
         ))),
+        json => serde_json::from_str(json)
+            .map_err(|e| Error::Platform(format!("unexpected answer from the page ({e}): {json}"))),
     }
 }
 
@@ -120,5 +172,18 @@ mod tests {
         // Page zoomed to 50%: twice the CSS pixels, same points.
         let r = to_crop(window, [0.0, 20.0, 1000.0, 562.0], 1000.0, 576.0);
         assert_eq!((r.x, r.y, r.width, r.height), (0.0, 97.0, 500.0, 281.0));
+    }
+
+    #[test]
+    fn state_parses_and_formats_time() {
+        let page = r#"{"rect":[0,0,500,281],"iw":500,"ih":288,"paused":true,"muted":false,"time":3725.4,"duration":null,"blocked":false}"#;
+        let s: State = serde_json::from_str(page).unwrap();
+        assert_eq!(s.clock(), "1:02:05");
+        let s = State {
+            duration: Some(296.0),
+            time: 83.9,
+            ..s
+        };
+        assert_eq!(s.clock(), "1:23 / 4:56");
     }
 }
