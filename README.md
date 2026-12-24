@@ -50,6 +50,7 @@ The floating window stays on top, follows you across desktops and fullscreen app
 - macOS only; Windows is planned (plan §9).
 - Plain clicks don't reach the source app; ⌘-clicks (buttons only) and scrolls reach it only in native Mac apps (see [docs/feasibility.md](docs/feasibility.md), spikes E5 and E8).
 - Protected content (e.g. DRM video) shows black, by design.
+- Browsers stop drawing a window nobody can see about 2 minutes after it is hidden, so a floating video freezes or goes blank. Chrome, Brave, Edge, Arc, Chromium and Vivaldi keep drawing when started with `--disable-backgrounding-occluded-windows`: quit the browser, then run `open -a "Brave Browser" --args --disable-backgrounding-occluded-windows` (the switch lasts until the browser quits). `pinpane doctor` shows which running browsers have it. Safari has no such option (spike E10).
 
 ## License
 

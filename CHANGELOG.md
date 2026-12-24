@@ -11,6 +11,9 @@ All notable changes to Pinpane are listed here. The format follows
 - ⌘-click a button in a floating window's picture to press it in the source window, in native
   Mac apps on a desktop that is showing. Pinpane beeps when there is nothing to press there (web
   pages, Chrome and Electron apps).
+- `pinpane doctor` lists running Chromium browsers (Chrome, Brave, Edge, Arc, Chromium, Vivaldi)
+  and warns when one was started without `--disable-backgrounding-occluded-windows`: without it,
+  a floating video freezes about 2 minutes after the browser window is hidden.
 
 ## [0.4.0] - 2026-12-23
 

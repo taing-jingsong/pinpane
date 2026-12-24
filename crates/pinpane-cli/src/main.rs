@@ -408,6 +408,20 @@ fn doctor() -> Result<(), Error> {
     for line in r.hotkeys {
         println!("hotkey  {line}");
     }
+    let ps = std::process::Command::new("ps")
+        .args(["-axo", "command="])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    for (name, ok) in chromium_browsers(&ps) {
+        if ok {
+            println!("[ok     ] {name:<17} videos keep playing when its window is hidden");
+        } else {
+            println!(
+                "[WARN   ] {name:<17} videos stop after ~2 min when its window is hidden. Quit it, then run: open -a \"{name}\" --args {KEEP_DRAWING}"
+            );
+        }
+    }
     if let Some(p) = r.responsible_process {
         println!("responsible process  {p}");
     }
@@ -416,6 +430,39 @@ fn doctor() -> Result<(), Error> {
     } else {
         Err(Error::PermissionDenied)
     }
+}
+
+/// Chromium switch that keeps a hidden window drawing; without it videos freeze (spike E10).
+const KEEP_DRAWING: &str = "--disable-backgrounding-occluded-windows";
+
+/// Running Chromium browsers in `ps -axo command=` output, and whether each has [`KEEP_DRAWING`].
+fn chromium_browsers(ps: &str) -> Vec<(&'static str, bool)> {
+    const NAMES: [&str; 6] = [
+        "Google Chrome",
+        "Brave Browser",
+        "Microsoft Edge",
+        "Arc",
+        "Chromium",
+        "Vivaldi",
+    ];
+    let mut found: Vec<(&str, bool)> = vec![];
+    // Helper processes carry `--type=`; only the main process has the browser's switches.
+    for line in ps.lines().filter(|l| !l.contains(" --type=")) {
+        for name in NAMES {
+            let exe = format!("/{name}.app/Contents/MacOS/{name}");
+            let Some(at) = line.find(&exe) else { continue };
+            let rest = &line[at + exe.len()..];
+            if !(rest.is_empty() || rest.starts_with(' ')) {
+                continue;
+            }
+            let ok = rest.split_whitespace().any(|a| a == KEEP_DRAWING);
+            match found.iter_mut().find(|(n, _)| *n == name) {
+                Some(entry) => entry.1 &= ok, // several instances: all must have it
+                None => found.push((name, ok)),
+            }
+        }
+    }
+    found
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -429,6 +476,20 @@ mod tests {
     fn cli_definition_is_valid() {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn finds_chromium_browsers_and_their_switch() {
+        let ps = "\
+/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --disable-backgrounding-occluded-windows
+/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper --type=renderer
+/Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+/Applications/Arc.app/Contents/Frameworks/Helpers/Arc Helper.app/Contents/MacOS/Arc Helper
+/System/Applications/TextEdit.app/Contents/MacOS/TextEdit";
+        assert_eq!(
+            super::chromium_browsers(ps),
+            vec![("Google Chrome", true), ("Brave Browser", false)]
+        );
     }
 
     #[test]

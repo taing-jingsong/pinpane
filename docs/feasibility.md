@@ -150,6 +150,7 @@ and by saving frames straight from a Pinpane capture stream.
 | First ~100–120 s after the page loads | ✅ plays, ~30 new frames/s in the stream | ✅ plays |
 | After that, still hidden | ❌ page stops painting; the video area becomes flat dark bands | ❌ page turns black |
 | Same, Chrome started with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` | ✅ played for the whole 5-minute run | (no such option) ❌ |
+| Same, `--disable-backgrounding-occluded-windows` alone | ✅ played for the whole 5-minute run | – |
 | Brave / YouTube, seen through Pinpane | ❌ video area near-black, rest of the page drawn | – |
 
 **Conclusions:**
@@ -159,7 +160,7 @@ and by saving frames straight from a Pinpane capture stream.
    moment, now and then, so something system-wide wakes them briefly.
 2. **Pinpane's capture does not count as "visible"** and does not cause it: the failure continued
    with no floating windows open. ScreenCaptureKit just captures what the browser left behind.
-3. **Chromium browsers can be kept drawing** with the switches above (Chrome, Brave, Edge and Arc
+3. **Chromium browsers can be kept drawing** with `--disable-backgrounding-occluded-windows` (the other two switches are not needed) (Chrome, Brave, Edge and Arc
    share them); the page then still reports `visibilityState = visible`. Safari has no equivalent.
 4. Pixel format (`420v` by default, BGRA tried) and `includeChildWindows` make no difference.
 5. Not measured: a source covered by other windows on the desktop being shown (the user's quick
