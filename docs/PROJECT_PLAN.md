@@ -1548,4 +1548,4 @@ Video mode: E10 done (`docs/feasibility.md`): browsers stop drawing a hidden vid
 
 ### Next step
 
-Step 3: `--pick` with the macOS window picker (F22; run spike E7 first) for the CLI and the menu bar, then `pinpane completions zsh` (`clap_complete`). Phase 6 (Windows) after that. Optional open items: E2, the E1 occluded-window check, daemon logging (it logs nothing yet).
+Step 3: `--pick` with the macOS window picker (F22) built for the CLI, the menu bar and the terminal menu: the picked window's ID (`SCContentFilter.includedWindows`, macOS 15.2+) goes through the normal open path, so Screen Recording permission is still needed (permission-free capture through the picker's filter = spike E7, deferred). Then `pinpane completions zsh` (`clap_complete`). Phase 6 (Windows) after that. Optional open items: E2, the E1 occluded-window check, daemon logging (it logs nothing yet).

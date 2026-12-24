@@ -157,6 +157,9 @@ struct Source {
     /// Text contained in the window title (case-insensitive)
     #[arg(long)]
     title: Option<String>,
+    /// Click the window in the macOS window picker
+    #[arg(long)]
+    pick: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -441,6 +444,7 @@ fn open_args(args: OpenArgs, video: bool) -> Result<(), Error> {
         (Some(id), _, _) => Target::Id(id),
         (_, Some(app), _) => Target::App(app),
         (_, _, Some(title)) => Target::Title(title),
+        _ if s.pick => Target::Pick,
         _ => match find(&s.words.join(" "), video, args.first)? {
             Some(id) => Target::Id(id),
             None => return Ok(()), // cancelled in the list

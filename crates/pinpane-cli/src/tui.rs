@@ -99,6 +99,7 @@ pub fn run() -> Result<(), Error> {
     loop {
         let sessions: Vec<SessionInfo> = ipc::call(Command::Sessions)?;
         let items = [
+            "Pick a window (macOS picker)".to_string(),
             "Float a window".to_string(),
             "Float a video".to_string(),
             format!("Floating windows ({})", sessions.len()),
@@ -108,16 +109,21 @@ pub fn run() -> Result<(), Error> {
             "Quit this menu".to_string(),
         ];
         let prompt = format!("Pinpane · {} floating", sessions.len());
+        let size = crate::DEFAULT_SIZE;
         let done = match choose(&prompt, &items, false) {
-            Some(0) => float(false),
-            Some(1) => float(true),
-            Some(2) => manage(&sessions),
-            Some(3) => crate::run(crate::Command::Close {
+            Some(0) => {
+                println!("Click a window in the picker (Esc there to cancel)…");
+                crate::open(Target::Pick, None, size, size, crate::Look::default())
+            }
+            Some(1) => float(false),
+            Some(2) => float(true),
+            Some(3) => manage(&sessions),
+            Some(4) => crate::run(crate::Command::Close {
                 id: None,
                 all: true,
             }),
-            Some(4) => crate::run(crate::Command::Doctor),
-            Some(5) => return crate::run(crate::Command::Stop),
+            Some(5) => crate::run(crate::Command::Doctor),
+            Some(6) => return crate::run(crate::Command::Stop),
             _ => return Ok(()),
         };
         if let Err(e) = done {

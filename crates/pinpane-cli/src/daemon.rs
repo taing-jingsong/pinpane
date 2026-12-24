@@ -22,7 +22,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBeep};
 use pinpane_core::macos::hotkeys::{self, Hotkey};
 use pinpane_core::macos::menubar::Entry;
 use pinpane_core::macos::overlay::MediaButton;
-use pinpane_core::macos::{self, input, menubar, overlay};
+use pinpane_core::macos::{self, input, menubar, overlay, picker};
 use pinpane_core::{Error, Rect, Selector, WindowId, WindowInfo};
 use serde_json::{Value, json};
 
@@ -185,7 +185,9 @@ fn menu() -> Vec<Entry> {
             .filter(|w| !video || crate::CHROMIUM.contains(&w.app_name.as_str()))
             .map(|w| {
                 let id = w.id;
-                Entry::action(title(w), move || open_in_background(id, video))
+                Entry::action(title(w), move || {
+                    open_in_background(Target::Id(id.0), video)
+                })
             })
             .collect();
         if list.is_empty() {
@@ -195,6 +197,9 @@ fn menu() -> Vec<Entry> {
         }
     };
     let mut entries = vec![
+        Entry::action("Pick a Window…", || {
+            open_in_background(Target::Pick, false)
+        }),
         Entry::Submenu("Float Window".into(), float(false)),
         Entry::Submenu("Float Video".into(), float(true)),
         Entry::Separator,
@@ -277,22 +282,43 @@ fn check(ok: bool, what: &str) -> String {
     format!("{} {what}", if ok { "✓" } else { "⚠" })
 }
 
-/// Main thread: opens `id` from the menu, like `pinpane open`. In the background, because
-/// `video` asks the browser (0.2 s, longer the first time); errors show in an alert.
-fn open_in_background(id: WindowId, video: bool) {
+/// Main thread: opens `target` from the menu, like `pinpane open`. In the background, because
+/// `video` asks the browser (0.2 s, longer the first time) and the picker waits for the user;
+/// errors show in an alert.
+fn open_in_background(target: Target, video: bool) {
     std::thread::spawn(move || {
         let size = crate::DEFAULT_SIZE;
         if let Err(e) = handle(Command::Open {
-            target: Target::Id(id.0),
+            target,
             first: false,
             width: size,
             height: size,
             video,
             no_pip: false,
-        }) {
+        }) && !matches!(&e, Error::Platform(m) if m == NOT_PICKED)
+        {
             DispatchQueue::main().exec_async(move || menubar::alert(&e.to_string()));
         }
     });
+}
+
+const NOT_PICKED: &str = "no window picked";
+
+/// Off the main thread: shows the system window picker and waits for the user's choice.
+fn pick() -> Result<WindowId, Error> {
+    let (tx, rx) = mpsc::channel();
+    on_main(move || {
+        let on_pick = Box::new(move |picked| {
+            let _ = tx.send(picked);
+        });
+        picker::pick(on_pick, "dev.pinpane.app");
+    });
+    match rx.recv_timeout(Duration::from_secs(120)) {
+        Ok(Ok(Some(id))) => Ok(id),
+        Ok(Ok(None)) => Err(Error::Platform(NOT_PICKED.into())),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(Error::Platform("no window picked within 2 minutes".into())),
+    }
 }
 
 /// Main thread. Ends the process.
@@ -367,6 +393,7 @@ fn handle(command: Command) -> Result<Value, Error> {
                 Target::Id(id) => WindowId(id),
                 Target::App(app) => find(&Selector::App(app), first)?,
                 Target::Title(title) => find(&Selector::Title(title), first)?,
+                Target::Pick => pick()?,
             };
             // Before the window opens, so a page without a video opens nothing. Off the main
             // thread: osascript takes 0.2 s, more on first use.

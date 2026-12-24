@@ -9,6 +9,7 @@ pub mod hotkeys;
 pub mod input;
 pub mod menubar;
 pub mod overlay;
+pub mod picker;
 
 use block2::RcBlock;
 use objc2::rc::Retained;

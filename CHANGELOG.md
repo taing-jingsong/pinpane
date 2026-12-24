@@ -6,6 +6,11 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `--pick` (on `open` and `video`), "Pick a Window…" in the menu bar and "Pick a window" in the
+  terminal menu: click the window to float in the macOS window picker (macOS 15.2 or later).
+
 ## [0.5.0] - 2026-12-24
 
 Video mode: float just the video from a browser, as Picture in Picture that follows you to every

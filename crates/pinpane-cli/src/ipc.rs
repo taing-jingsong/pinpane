@@ -80,6 +80,8 @@ pub enum Target {
     Id(u64),
     App(String),
     Title(String),
+    /// Ask the user with the system window picker.
+    Pick,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,10 +163,18 @@ pub fn call<T: DeserializeOwned>(command: Command) -> Result<T, Error> {
 /// first when none answers.
 pub fn request(command: Command, autostart: bool) -> Result<Value, Error> {
     let unreachable = |e: std::io::Error| Error::DaemonUnreachable(e.to_string());
+    // Generous: opening a window waits for ScreenCaptureKit, which has its own 10 s timeout;
+    // with the picker it waits for the user (the daemon gives up after 2 minutes).
+    let wait = match &command {
+        Command::Open {
+            target: Target::Pick,
+            ..
+        } => 130,
+        _ => 30,
+    };
     let mut stream = connect(autostart)?;
-    // Generous: opening a window waits for ScreenCaptureKit, which has its own 10 s timeout.
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(Duration::from_secs(wait)))
         .map_err(unreachable)?;
     let mut line = serde_json::to_string(&Request {
         version: VERSION,
@@ -280,6 +290,9 @@ mod tests {
                 bubble: None
             }
         );
+
+        let pick = serde_json::to_string(&Target::Pick).unwrap();
+        assert_eq!(pick, r#""pick""#);
 
         let req: Request =
             serde_json::from_str(r#"{"version":1,"command":"media","id":3,"button":"play_pause"}"#)
