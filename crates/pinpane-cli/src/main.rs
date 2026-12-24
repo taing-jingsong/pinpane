@@ -82,6 +82,8 @@ enum Command {
     Stop,
     /// Emergency stop: kill the background process right away, even if it hangs
     Panic,
+    /// Print a tab-completion script, e.g. `pinpane completions zsh > ~/.zfunc/_pinpane`
+    Completions { shell: clap_complete::Shell },
     /// Internal: run as the background process, inside Pinpane.app (see daemon.rs)
     #[command(hide = true)]
     Daemon,
@@ -425,6 +427,11 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Daemon => daemon::run(),
+        Command::Completions { shell } => {
+            let mut cli = <Cli as clap::CommandFactory>::command();
+            clap_complete::generate(shell, &mut cli, "pinpane", &mut std::io::stdout());
+            Ok(())
+        }
         Command::Debug(DebugCommand::Capture { id, seconds }) => {
             debug::capture(WindowId(id), seconds)
         }

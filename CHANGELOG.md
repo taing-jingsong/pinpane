@@ -10,6 +10,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 - `--pick` (on `open` and `video`), "Pick a Window…" in the menu bar and "Pick a window" in the
   terminal menu: click the window to float in the macOS window picker (macOS 15.2 or later).
+- `pinpane completions zsh|bash|fish|elvish|powershell` prints a tab-completion script (see
+  `docs/development.md`).
 
 ## [0.5.0] - 2026-12-24
 

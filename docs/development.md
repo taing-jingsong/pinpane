@@ -32,6 +32,17 @@ The script uses `Pinpane Dev` first, then the first valid Apple Development cert
 tccutil reset ScreenCapture dev.pinpane.app
 ```
 
+## Tab completion
+
+`pinpane completions zsh|bash|fish|elvish|powershell` prints a completion script. For zsh:
+
+```bash
+mkdir -p ~/.zfunc && pinpane completions zsh > ~/.zfunc/_pinpane
+# once, in ~/.zshrc, before `compinit`:  fpath=(~/.zfunc $fpath)
+```
+
+Open a new terminal (or `exec zsh`). Re-run the first line after commands or options change.
+
 ## Checks before a commit
 
 ```bash
