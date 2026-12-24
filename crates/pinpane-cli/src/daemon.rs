@@ -229,7 +229,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             let video = match video {
                 true => {
                     let w = macos::window_info(id)?;
-                    let crop = video::state(&w, "")?.crop(w.bounds);
+                    let crop = video::state(&mut video::Bridge::default(), &w, "")?.crop(w.bounds);
                     Some((w, crop))
                 }
                 false => None,
@@ -357,21 +357,26 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
 }
 
 /// Session thread of `open --video`: runs media bar clicks, and once a second moves the crop
-/// after the video and updates the bar. Ends when the session closes (its bar drops `rx`).
+/// after the video and updates the bar. Ends when the session closes.
 fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Receiver<MediaButton>) {
+    let mut bridge = video::Bridge::default();
     loop {
         let button = match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(b) => Some(b),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
+        // Not only `Disconnected`: AppKit may keep a closed window (and so `rx`'s sender) alive.
+        if !on_main(move || SESSIONS.with_borrow(|s| s.contains_key(&session))) {
+            return;
+        }
         // The browser window is found by its bounds, so follow it when it moves.
         match macos::window_bounds(w.id) {
             Ok(Some(bounds)) => w.bounds = bounds,
             Ok(None) => return,
             Err(_) => continue,
         }
-        let mut state = video::state(&w, button.map_or("", video::action));
+        let mut state = video::state(&mut bridge, &w, button.map_or("", video::action));
         if let Ok(s) = &state
             && s.blocked
         {
@@ -379,7 +384,7 @@ fn follow_video(session: u32, mut w: WindowInfo, mut crop: Rect, rx: mpsc::Recei
             // shortcut: types "x" if a text field in the page has focus; pick a safer key if
             // that ever bites.
             if input::poke(&w, input::Poke::KeyX).is_ok() {
-                state = video::state(&w, video::action(MediaButton::PlayPause));
+                state = video::state(&mut bridge, &w, video::action(MediaButton::PlayPause));
             }
         }
         // Scrolled away, page changed, browser busy: keep the last crop and try again.

@@ -1,6 +1,9 @@
 //! `open --video`: ask a Chromium browser, through Apple Events JavaScript, where the video sits
 //! in its window (spike E11), turn that into a crop, and drive its media bar.
 
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
 use pinpane_core::macos::overlay::MediaButton;
 use pinpane_core::{Error, Rect, WindowInfo};
 
@@ -73,7 +76,7 @@ pub fn action(button: MediaButton) -> &'static str {
 
 /// Finds the video in `w`'s active tab, runs `action` on it (see [`action`]; "" for none) and
 /// returns its state. Fails for other browsers, pages without a visible video and DRM video.
-pub fn state(w: &WindowInfo, action: &str) -> Result<State, Error> {
+pub fn state(bridge: &mut Bridge, w: &WindowInfo, action: &str) -> Result<State, Error> {
     if !crate::CHROMIUM.contains(&w.app_name.as_str()) {
         return Err(Error::Platform(format!(
             "--video works with Chromium browsers ({}); {} is not one",
@@ -81,7 +84,10 @@ pub fn state(w: &WindowInfo, action: &str) -> Result<State, Error> {
             w.app_name
         )));
     }
-    match run_js(w, &SCRIPT.replace("ACTION", action))?.as_str() {
+    match bridge
+        .run_js(w, &SCRIPT.replace("ACTION", action))?
+        .as_str()
+    {
         "drm" => Err(Error::Platform(
             "this video is copy-protected (DRM): macOS blanks it in captures, so it can't float"
                 .into(),
@@ -109,49 +115,124 @@ fn to_crop(window: Rect, [x, y, width, height]: [f64; 4], iw: f64, ih: f64) -> R
     }
 }
 
-/// Runs JavaScript in the active tab of the browser window `w` and returns its result as text.
-/// The window is found by its bounds, since the browser's own window ids are not CGWindowIDs.
-pub fn run_js(w: &WindowInfo, code: &str) -> Result<String, Error> {
-    let b = w.bounds;
-    let app = w.app_name.replace('"', "");
-    // The app name goes into the source: AppleScript resolves `execute` only for a named app.
-    let script = format!(
-        r#"on run argv
-  tell application "{app}"
-    repeat with w in windows
-      if (bounds of w) = {{{x}, {y}, {r}, {b}}} then return execute active tab of w javascript (item 1 of argv)
-    end repeat
-    error "no {app} window at that position"
-  end tell
-end run"#,
-        x = b.x as i64,
-        y = b.y as i64,
-        r = (b.x + b.width) as i64,
-        b = (b.y + b.height) as i64,
-    );
-    let out = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script, code])
-        .output()
-        .map_err(|e| Error::Platform(format!("osascript: {e}")))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+/// JavaScript for Automation run by one long-lived `osascript`: reads one request per line
+/// (`{"app","x","y","w","h","code"}`), runs `code` in the active tab of the app's window with those
+/// bounds, and answers one line: `{"ok": result}` or `{"err": message, "num": error number}`.
+const BRIDGE: &str = r#"ObjC.import('Foundation');
+function run() {
+  const input = $.NSFileHandle.fileHandleWithStandardInput;
+  const out = $.NSFileHandle.fileHandleWithStandardOutput;
+  let buf = '';
+  for (;;) {
+    const data = input.availableData;
+    if (data.length == 0) return;
+    buf += $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      let reply;
+      try {
+        const q = JSON.parse(line);
+        const w = Application(q.app).windows().find(w => {
+          const b = w.bounds();
+          return b.x == q.x && b.y == q.y && b.width == q.w && b.height == q.h;
+        });
+        if (!w) throw new Error('no ' + q.app + ' window at that position');
+        const r = w.activeTab.execute({javascript: q.code});
+        reply = {ok: r == null ? '' : String(r)};
+      } catch (e) {
+        reply = {err: String(e.message || e), num: e.errorNumber || 0};
+      }
+      out.writeData($(JSON.stringify(reply) + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
     }
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(Error::Platform(if err.ends_with("(-1743)") {
-        format!(
-            "Pinpane may not control {app}. Allow it in System Settings → Privacy & Security → \
-             Automation → Pinpane → {app}"
-        )
-    } else if err.ends_with("(12)") {
-        format!(
-            "{app} does not allow JavaScript from Apple Events. Turn it on in {app}: \
-             View → Developer → Allow JavaScript from Apple Events"
-        )
-    } else {
-        // "214:256: execution error: <message> (-2700)" → "<message> (-2700)"
-        err.split_once("execution error: ")
-            .map_or(err.clone(), |(_, m)| m.to_string())
-    }))
+  }
+}"#;
+
+/// Runs JavaScript in browser tabs through one `osascript` process, started on first use and
+/// again after it dies, so each call costs an Apple Event instead of a process launch.
+#[derive(Default)]
+pub struct Bridge(Option<(Child, ChildStdin, BufReader<ChildStdout>)>);
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if let Some((child, ..)) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Reply {
+    ok: Option<String>,
+    #[serde(default)]
+    err: String,
+    #[serde(default)]
+    num: i64,
+}
+
+impl Bridge {
+    /// Runs `code` in the active tab of the browser window `w` and returns its result as text.
+    /// The window is found by its bounds, since the browser's own window ids are not CGWindowIDs.
+    pub fn run_js(&mut self, w: &WindowInfo, code: &str) -> Result<String, Error> {
+        let b = w.bounds;
+        let mut line = serde_json::json!({
+            "app": w.app_name,
+            "x": b.x as i64,
+            "y": b.y as i64,
+            "w": b.width as i64,
+            "h": b.height as i64,
+            "code": code,
+        })
+        .to_string();
+        line.push('\n');
+        let reply = self
+            .exchange(&line)
+            .inspect_err(|_| *self = Bridge::default())?;
+        let reply: Reply = serde_json::from_str(&reply)
+            .map_err(|e| Error::Platform(format!("osascript answered {reply:?} ({e})")))?;
+        let app = &w.app_name;
+        // Number or text: AppleScript and JavaScript for Automation may number them differently.
+        let denied = reply.num == -1743 || reply.err.contains("Not authorized");
+        let js_off = reply.num == 12 || reply.err.contains("turned off");
+        match (reply.ok, reply.num) {
+            (Some(ok), _) => Ok(ok),
+            _ if denied => Err(Error::Platform(format!(
+                "Pinpane may not control {app}. Allow it in System Settings → Privacy & Security \
+                 → Automation → Pinpane → {app}"
+            ))),
+            _ if js_off => Err(Error::Platform(format!(
+                "{app} does not allow JavaScript from Apple Events. Turn it on in {app}: \
+                 View → Developer → Allow JavaScript from Apple Events"
+            ))),
+            (None, num) => Err(Error::Platform(format!("{} ({num})", reply.err))),
+        }
+    }
+
+    /// Sends one request line and reads the answer line, starting `osascript` if needed.
+    fn exchange(&mut self, line: &str) -> Result<String, Error> {
+        let fail = |e: std::io::Error| Error::Platform(format!("osascript: {e}"));
+        if self.0.is_none() {
+            let mut child = Command::new("/usr/bin/osascript")
+                .args(["-l", "JavaScript", "-e", BRIDGE])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(fail)?;
+            let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+            let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+                unreachable!("both are piped")
+            };
+            self.0 = Some((child, stdin, BufReader::new(stdout)));
+        }
+        let (_, stdin, stdout) = self.0.as_mut().expect("started above");
+        stdin.write_all(line.as_bytes()).map_err(fail)?;
+        let mut reply = String::new();
+        if stdout.read_line(&mut reply).map_err(fail)? == 0 {
+            return Err(Error::Platform("osascript quit unexpectedly".into()));
+        }
+        Ok(reply)
+    }
 }
 
 #[cfg(test)]
