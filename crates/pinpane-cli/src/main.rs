@@ -148,6 +148,9 @@ enum DebugCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Run JavaScript in the active tab of a Chromium browser window, through Apple Events
+    /// (spike E11)
+    Js { id: u64, code: String },
     /// Act on a window through Accessibility: raise | hit FX FY | press FX FY | scroll FX FY
     /// (spike E8)
     Ax {
@@ -369,6 +372,7 @@ fn run(command: Command) -> Result<(), Error> {
             debug::capture(WindowId(id), seconds)
         }
         Command::Debug(DebugCommand::Poke { args }) => debug::poke(&args),
+        Command::Debug(DebugCommand::Js { id, code }) => debug::js(id, &code),
         Command::Debug(DebugCommand::Ax { id, action, fx, fy }) => debug::ax(id, &action, fx, fy),
     }
 }

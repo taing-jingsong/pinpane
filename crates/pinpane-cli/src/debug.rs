@@ -1,4 +1,4 @@
-//! Developer experiments from Phase 0 (plan §21): `pinpane debug capture|poke`.
+//! Developer experiments from Phase 0 (plan §21): `pinpane debug capture|poke|ax|js`.
 
 /// Spike E1: capture a window and print FPS, frame size, CPU and memory once a second.
 pub fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core::Error> {
@@ -158,4 +158,41 @@ pub fn responsible_process() -> String {
         let path = String::from_utf8_lossy(&buf[..n.max(0) as usize]);
         format!("pid {pid} {path}")
     }
+}
+
+/// Spike E11: run JavaScript in the active tab of a Chromium browser window. The window is
+/// found by its bounds, since the browser's own window ids are not CGWindowIDs.
+pub fn js(id: u64, code: &str) -> Result<(), pinpane_core::Error> {
+    let w = pinpane_core::macos::window_info(pinpane_core::WindowId(id))?;
+    let b = w.bounds;
+    // The app name goes into the source: AppleScript resolves `execute` only for a named app.
+    let script = format!(
+        r#"on run argv
+  tell application "{app}"
+    repeat with w in windows
+      if (bounds of w) = {{{x}, {y}, {r}, {b}}} then return execute active tab of w javascript (item 1 of argv)
+    end repeat
+    error "no {app} window at that position"
+  end tell
+end run"#,
+        app = w.app_name.replace('"', ""),
+        x = b.x as i64,
+        y = b.y as i64,
+        r = (b.x + b.width) as i64,
+        b = (b.y + b.height) as i64,
+    );
+    let start = std::time::Instant::now();
+    let out = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &script, code])
+        .output()
+        .map_err(|e| pinpane_core::Error::Platform(format!("osascript: {e}")))?;
+    let ms = start.elapsed().as_millis();
+    if !out.status.success() {
+        return Err(pinpane_core::Error::Platform(format!(
+            "{} ({ms} ms)",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    println!("{} ({ms} ms)", String::from_utf8_lossy(&out.stdout).trim());
+    Ok(())
 }

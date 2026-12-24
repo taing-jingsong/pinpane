@@ -172,3 +172,39 @@ it. For Chromium browsers Pinpane can tell the user how to start the browser wit
 (`pinpane doctor` hint or a helper command); Safari videos on another desktop freeze after ~2
 minutes. Keeping the source window partly visible on the desktop being shown avoids the problem in
 any browser.
+
+## E11: controlling a browser video through Apple Events JavaScript
+
+**Question:** can Pinpane read and control a `<video>` in a Chromium browser window it floats
+(play/pause, seek, speed, volume, and where the video sits in the window)?
+
+**Setup (2026-12-24):** Chrome in a throwaway profile on the E10 fixture page, the user's own
+Chrome not running. `osascript` from the terminal, then `pinpane debug js <ID> <code>` from inside
+the signed app.
+
+| Check | Result |
+|---|---|
+| Read state (`currentTime`, `duration`, `paused`, `volume`, `muted`, `playbackRate`, `getBoundingClientRect()`, `outerHeight − innerHeight`, `devicePixelRatio`) | works |
+| `pause()`, `currentTime ± n`, `playbackRate = 2`, `volume`, `muted` | works |
+| `play()` on a muted video | works |
+| `play()` on an unmuted video the user never interacted with | **blocked**: `NotAllowedError … the user didn't interact with the document first` (autoplay rule; an Apple Event is not a user gesture) |
+| Same, after one background key press to the window (`debug poke <ID> key`) | works: the key counts as interaction, focus stayed on the frontmost app |
+| Latency | first call ~3.5 s (browser launch of the scripting bridge / permission prompt), then 0.14–0.23 s |
+| "Allow JavaScript from Apple Events" off | error 12: "Executing JavaScript through AppleScript is turned off. To turn it on, … View > Developer > Allow JavaScript from Apple Events". Tab `URL` and `title` are still readable |
+| Find the browser window for a CGWindowID | AppleScript window `bounds` `{320, 361, 820, 736}` = CG bounds `320,361 500×375`; browser window ids are not CGWindowIDs, so match by bounds (title as tie-break) |
+| From inside Pinpane.app | works after the user allows "Pinpane wants access to control Google Chrome" (needs `NSAppleEventsUsageDescription`, now in the Info.plist; no entitlement, the app is not hardened-runtime signed) |
+
+**Conclusions:**
+1. Apple Events JavaScript gives full, exact control of any HTML5 video in Chromium browsers, fast
+   enough for buttons and a progress bar (one call per action, poll a few times a second at most).
+2. The browser name must be in the AppleScript source (`execute` is resolved per app), so Pinpane
+   generates the script per browser and passes the JavaScript as an argument.
+3. Two one-time steps per browser: the Automation prompt and the browser's "Allow JavaScript from
+   Apple Events" setting. Both fail with clear, detectable errors that Pinpane can turn into
+   instructions.
+4. Unmuted `play()` needs page interaction first. Normally the user has clicked the video already;
+   otherwise Pinpane can send one key press to the window (spike E5), or fall back to the site's
+   own key.
+5. Not tested: Safari's `do JavaScript` (same idea, separate setting in Safari's Develop menu),
+   videos inside cross-origin iframes (embedded players), several videos on one page, and
+   YouTube itself (its player wraps a normal `<video>`).
