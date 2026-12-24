@@ -208,3 +208,33 @@ the signed app.
 5. Not tested: Safari's `do JavaScript` (same idea, separate setting in Safari's Develop menu),
    videos inside cross-origin iframes (embedded players), several videos on one page, and
    YouTube itself (its player wraps a normal `<video>`).
+
+## E12: copy-protected (DRM) video
+
+**Question:** does a DRM-protected video (Netflix, Disney+, Prime Video and the like) show up in a
+capture, or is it blanked?
+
+**Setup (2026-12-24):** throwaway Chrome profile (started with
+`--disable-backgrounding-occluded-windows`, so E10 throttling is ruled out), the public dash.js
+Widevine sample (`reference.dashif.org/dash.js/latest/samples/drm/widevine.html`, Axinom test
+content, 640×360 H.264 CBCS). Started muted through Apple Events JavaScript (E11), window enlarged
+to 1000×800, captured with `screencapture -l` (ScreenCaptureKit, like Pinpane).
+
+**Result:** `requestMediaKeySystemAccess("com.widevine.alpha")` succeeds, the video plays
+(`currentTime` 6.4 → 18.2 s, `readyState` 4, media keys attached), but the video area is solid
+black in every capture (mean colour `#010101`; two captures a second apart are byte-identical).
+The rest of the page (toolbar, text) captures normally. Clear video in the same profile captures
+fine (E10).
+
+**Conclusions:**
+1. Protected video is blanked by the system's capture path, so Pinpane cannot float streaming
+   services that use DRM: the floating window shows a black rectangle. This is by design on
+   macOS and not something Pinpane can or should work around.
+2. Video mode targets unprotected video: YouTube (ordinary videos), Vimeo, Twitch, course
+   platforms, news sites, local files in the browser.
+3. Controls through Apple Events JavaScript (E11) still work on a DRM page, so Pinpane can detect
+   it (`video.mediaKeys !== null`) and say "protected video can't be shown" instead of showing a
+   silent black box.
+4. Not tested: Safari with FairPlay (expected black too), whether the user sees the picture on the
+   real screen while it is blanked in captures (expected yes), YouTube Movies and paid rentals
+   (DRM, so expected black).
