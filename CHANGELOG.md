@@ -6,6 +6,11 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Video mode: float just the video from a browser, as Picture in Picture that follows you to every
+desktop, with media controls. Plus menus in the menu bar and in the terminal.
+
 ### Added
 
 - ⌘-click a button in a floating window's picture to press it in the source window, in native
@@ -49,6 +54,19 @@ All notable changes to Pinpane are listed here. The format follows
 
 - A crop is checked against the source window's current size, not its size when floating
   started, so a window that grew can be cropped to its new area.
+
+### Known limitations
+
+- Video mode works with Chromium browsers (Chrome, Brave, Edge, Vivaldi, Chromium; Arc
+  untested) and needs the browser's View → Developer → Allow JavaScript from Apple Events.
+- Start the browser with `--disable-backgrounding-occluded-windows` (`pinpane doctor` checks),
+  or a hidden video freezes after about 2 minutes.
+- Picture in Picture starts only from the tab in front; its sharpness is limited by the size of
+  the browser's Picture in Picture window.
+- Starting Picture in Picture or unmuted playback presses one key in the background, which types
+  an "x" if a text field in the page has focus.
+- Copy-protected (DRM) video can't be floated; videos inside embedded players aren't found.
+- After installing a new build, run `pinpane stop` so the old background process is replaced.
 
 ## [0.4.0] - 2026-12-23
 
@@ -153,7 +171,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/OWNER/pinpane/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/OWNER/pinpane/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/OWNER/pinpane/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OWNER/pinpane/compare/v0.1.0...v0.2.0
