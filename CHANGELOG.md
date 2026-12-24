@@ -23,6 +23,10 @@ All notable changes to Pinpane are listed here. The format follows
   crop follows the video when the page scrolls or the browser window is resized.
 - `pinpane media <ID> toggle|back|forward|mute` controls the video of a `--video` session, and
   hotkeys ⌃⌥⌘Space (play/pause), ⌃⌥⌘← and ⌃⌥⌘→ (10 s back and forward) control the newest one.
+- The menu bar menu manages floating windows: float any window or a browser video, and per
+  floating window play/pause, seek, mute, opacity, click-through, bubble and close. A Status
+  submenu shows permissions and browsers that would freeze hidden videos. Errors show in an
+  alert.
 
 ### Fixed
 

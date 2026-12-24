@@ -603,6 +603,19 @@ impl Panel {
         }
     }
 
+    pub fn opacity(&self) -> f64 {
+        self.inner.panel.alphaValue()
+    }
+
+    pub fn is_click_through(&self) -> bool {
+        self.inner.panel.ignoresMouseEvents()
+    }
+
+    /// Opened with a media bar (`set_media`).
+    pub fn has_media(&self) -> bool {
+        self.inner.media.get().is_some()
+    }
+
     /// With `true`, clicks pass through to the windows behind (F09).
     pub fn set_click_through(&self, on: bool) {
         self.inner.panel.setIgnoresMouseEvents(on);

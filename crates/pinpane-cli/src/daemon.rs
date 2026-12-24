@@ -20,6 +20,7 @@ use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBeep};
 use pinpane_core::macos::hotkeys::{self, Hotkey};
+use pinpane_core::macos::menubar::Entry;
 use pinpane_core::macos::overlay::MediaButton;
 use pinpane_core::macos::{self, input, menubar, overlay};
 use pinpane_core::{Error, Rect, Selector, WindowId, WindowInfo};
@@ -68,13 +69,7 @@ pub fn run() -> Result<(), Error> {
     let app = NSApplication::sharedApplication(mtm);
     // Accessory: no Dock icon or menu bar, and Pinpane never becomes the active app by itself.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let _menu = menubar::install(
-        mtm,
-        &[
-            ("Close All Floating Windows", close_all),
-            ("Quit Pinpane", quit),
-        ],
-    );
+    let _menu = menubar::install(mtm, menu);
     let hotkey_status = hotkeys::register(
         mtm,
         &[
@@ -176,6 +171,135 @@ fn press_newest(button: MediaButton) {
     if !pressed {
         NSBeep();
     }
+}
+
+/// Main thread: the menu bar menu, built each time it opens.
+fn menu() -> Vec<Entry> {
+    let title = |w: &WindowInfo| short(&format!("{} — {}", w.app_name, w.title), 60);
+    // shortcut: lists windows on the main thread (~0.1 s while the menu opens); move to a
+    // background refresh if that ever feels slow.
+    let windows = macos::list_windows(true).unwrap_or_default();
+    let float = |video: bool| {
+        let list: Vec<Entry> = windows
+            .iter()
+            .filter(|w| !video || crate::CHROMIUM.contains(&w.app_name.as_str()))
+            .map(|w| {
+                let id = w.id;
+                Entry::action(title(w), move || open_in_background(id, video))
+            })
+            .collect();
+        if list.is_empty() {
+            vec![Entry::Label("No windows".into())]
+        } else {
+            list
+        }
+    };
+    let mut entries = vec![
+        Entry::Submenu("Float Window".into(), float(false)),
+        Entry::Submenu("Float Video".into(), float(true)),
+        Entry::Separator,
+    ];
+
+    SESSIONS.with_borrow(|s| {
+        if s.is_empty() {
+            entries.push(Entry::Label("No floating windows".into()));
+        }
+        for (&id, panel) in s {
+            entries.push(Entry::Submenu(
+                title(&panel.source),
+                session_menu(id, panel),
+            ));
+        }
+    });
+
+    let mut status = vec![
+        Entry::Label(check(macos::screen_capture_allowed(), "Screen Recording")),
+        Entry::Label(check(macos::input::post_access(false), "Accessibility")),
+    ];
+    for (name, ok) in crate::running_chromium() {
+        let what = if ok {
+            "videos keep playing when hidden"
+        } else {
+            "videos freeze when hidden: run `pinpane doctor`"
+        };
+        status.push(Entry::Label(check(ok, &format!("{name}: {what}"))));
+    }
+    entries.extend([
+        Entry::Separator,
+        Entry::Submenu("Status".into(), status),
+        Entry::action("Close All Floating Windows   ⌃⌥⌘X", close_all),
+        Entry::action("Quit Pinpane", quit),
+    ]);
+    entries
+}
+
+/// Main thread: one floating window's submenu.
+fn session_menu(id: u32, panel: &overlay::Panel) -> Vec<Entry> {
+    // Actions run later, when the session may be gone: look it up again.
+    let mut entries = vec![];
+    if panel.has_media() {
+        for (title, button) in [
+            ("Play/Pause   ⌃⌥⌘Space", MediaButton::PlayPause),
+            ("Back 10 s   ⌃⌥⌘←", MediaButton::Back),
+            ("Forward 10 s   ⌃⌥⌘→", MediaButton::Forward),
+            ("Mute/Unmute", MediaButton::Mute),
+        ] {
+            entries.push(Entry::action(title, move || {
+                SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.press_media(button)));
+            }));
+        }
+        entries.push(Entry::Separator);
+    }
+    let opacity = [1.0, 0.75, 0.5, 0.25].map(|o| {
+        let now = (panel.opacity() - o).abs() < 0.01;
+        Entry::check(format!("{:.0}%", o * 100.0), now, move || {
+            SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_opacity(o)));
+        })
+    });
+    let (through, bubble) = (panel.is_click_through(), panel.is_bubble());
+    entries.extend([
+        Entry::Submenu("Opacity".into(), opacity.into()),
+        Entry::check("Click-Through", through, move || {
+            SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_click_through(!through)));
+        }),
+        Entry::check("Bubble", bubble, move || {
+            SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_bubble(!bubble)));
+        }),
+        Entry::action("Close", move || {
+            let panel = SESSIONS.with_borrow_mut(|s| s.remove(&id));
+            drop(panel); // after the borrow: dropping closes the window
+        }),
+    ]);
+    entries
+}
+
+fn check(ok: bool, what: &str) -> String {
+    format!("{} {what}", if ok { "✓" } else { "⚠" })
+}
+
+/// `s` cut to `max` characters, with "…" when cut.
+fn short(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.to_string(),
+    }
+}
+
+/// Main thread: opens `id` from the menu, like `pinpane open`. In the background, because
+/// `video` asks the browser (0.2 s, longer the first time); errors show in an alert.
+fn open_in_background(id: WindowId, video: bool) {
+    std::thread::spawn(move || {
+        let size = crate::DEFAULT_SIZE;
+        if let Err(e) = handle(Command::Open {
+            target: Target::Id(id.0),
+            first: false,
+            width: size,
+            height: size,
+            video,
+        }) {
+            DispatchQueue::main().exec_async(move || menubar::alert(&e.to_string()));
+        }
+    });
 }
 
 /// Main thread. Ends the process.
@@ -466,5 +590,15 @@ fn same_user(stream: &UnixStream) -> bool {
     let (mut uid, mut gid) = (0, 0);
     unsafe {
         libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::getuid()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn short_cuts_on_character_boundaries() {
+        assert_eq!(super::short("Brave", 10), "Brave");
+        assert_eq!(super::short("YouTube — clip", 7), "YouTube…");
+        assert_eq!(super::short("សម្រាយ Novel", 3), "សម្…");
     }
 }

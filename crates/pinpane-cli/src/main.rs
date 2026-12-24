@@ -449,12 +449,7 @@ fn doctor() -> Result<(), Error> {
     for line in r.hotkeys {
         println!("hotkey  {line}");
     }
-    let ps = std::process::Command::new("ps")
-        .args(["-axo", "command="])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    for (name, ok) in chromium_browsers(&ps) {
+    for (name, ok) in running_chromium() {
         if ok {
             println!("[ok     ] {name:<17} videos keep playing when its window is hidden");
         } else {
@@ -485,6 +480,17 @@ const CHROMIUM: [&str; 6] = [
     "Chromium",
     "Vivaldi",
 ];
+
+/// Running Chromium browsers and whether each has [`KEEP_DRAWING`] (`doctor`, menu bar).
+#[cfg(target_os = "macos")]
+fn running_chromium() -> Vec<(&'static str, bool)> {
+    let ps = std::process::Command::new("ps")
+        .args(["-axo", "command="])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    chromium_browsers(&ps)
+}
 
 /// Running Chromium browsers in `ps -axo command=` output, and whether each has [`KEEP_DRAWING`].
 fn chromium_browsers(ps: &str) -> Vec<(&'static str, bool)> {
