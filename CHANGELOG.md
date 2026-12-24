@@ -6,6 +6,12 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The background process logs to `$TMPDIR/pinpane-daemon.log` (start, stop, failed commands,
+  video windows that lose their page, crashes); `pinpane doctor` shows the path. It starts afresh
+  past 1 MB.
+
 ## [0.6.0] - 2026-12-24
 
 Pick a window by clicking it, and tab completion for the command line.

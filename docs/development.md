@@ -32,6 +32,13 @@ The script uses `Pinpane Dev` first, then the first valid Apple Development cert
 tccutil reset ScreenCapture dev.pinpane.app
 ```
 
+## Background process log
+
+The background process writes `$TMPDIR/pinpane-daemon.log` (`pinpane doctor` prints the path):
+start and stop, every failed command with its request, a video window's first error of a kind,
+and panics. It starts afresh once it passes 1 MB. (`$TMPDIR/pinpane.log` is the bundle script's
+`--run` output, emptied on each run.)
+
 ## Tab completion
 
 `pinpane completions zsh|bash|fish|elvish|powershell` prints a completion script. For zsh:

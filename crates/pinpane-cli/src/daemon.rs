@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -58,6 +58,8 @@ pub fn run() -> Result<(), Error> {
     lock.set_len(0)
         .and_then(|()| write!(lock, "{}", std::process::id()))
         .map_err(|e| io("cannot write the lock file", e))?;
+    log_to_file();
+    log(&format!("started, pid {}", std::process::id()));
 
     // A leftover socket from a crashed daemon refuses connections: replace it.
     let path = ipc::socket_path();
@@ -131,6 +133,9 @@ fn serve(stream: UnixStream) {
     let command = parse(&line);
     let stop = matches!(command, Ok(Command::Stop));
     let result = command.and_then(handle);
+    if let Err(e) = &result {
+        log(&format!("{} → {e}", line.trim()));
+    }
     let mut reply = serde_json::to_string(&Response {
         version: VERSION,
         result,
@@ -146,6 +151,43 @@ fn serve(stream: UnixStream) {
 
 fn lock_path() -> PathBuf {
     ipc::dir().join("pinpane.lock")
+}
+
+pub fn log_path() -> PathBuf {
+    ipc::dir().join("pinpane-daemon.log") // pinpane.log is the bundle script's
+}
+
+/// Sends this process's stderr (`log`, panics) to `log_path()`, started afresh past 1 MB.
+fn log_to_file() {
+    let path = log_path();
+    let big = fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20);
+    let file = OpenOptions::new()
+        .create(true)
+        .append(!big)
+        .write(true)
+        .truncate(big)
+        .mode(0o600)
+        .open(&path);
+    if let Ok(file) = file {
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600)); // also when it existed
+        unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) };
+    }
+}
+
+/// One line in the log, with the local time.
+fn log(msg: &str) {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    unsafe { libc::localtime_r(&now, &mut tm) };
+    eprintln!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02} {msg}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    );
 }
 
 /// Main thread.
@@ -297,6 +339,7 @@ fn open_in_background(target: Target, video: bool) {
             no_pip: false,
         }) && !matches!(&e, Error::Platform(m) if m == NOT_PICKED)
         {
+            log(&format!("menu: {e}"));
             DispatchQueue::main().exec_async(move || menubar::alert(&e.to_string()));
         }
     });
@@ -323,6 +366,7 @@ fn pick() -> Result<WindowId, Error> {
 
 /// Main thread. Ends the process.
 fn quit() {
+    log("stopped");
     let _ = fs::remove_file(ipc::socket_path());
     let mtm = MainThreadMarker::new().expect("quit runs on the main thread");
     NSApplication::sharedApplication(mtm).terminate(None);
@@ -611,6 +655,7 @@ fn follow(
     // PiP shows the video whatever tab is in front: talk to its tab. A crop shows the active
     // tab: ask that one, and notice when it isn't the video's.
     let tab = v.pip.map(|_| v.tab.clone());
+    let mut last_error = String::new(); // logged once, not every second
     loop {
         let button = match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(b) => Some(b),
@@ -641,7 +686,17 @@ fn follow(
             }
         }
         // Scrolled away, browser busy: keep the last crop and try again.
-        let Ok(state) = state else { continue };
+        let state = match state {
+            Ok(s) => s,
+            Err(e) => {
+                let e = e.to_string();
+                if e != last_error {
+                    log(&format!("session {session}: {e}"));
+                    last_error = e;
+                }
+                continue;
+            }
+        };
         let Some(state) = state else {
             // The crop would show whatever tab is in front now.
             DispatchQueue::main().exec_async(move || {

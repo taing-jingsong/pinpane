@@ -590,6 +590,7 @@ fn doctor() -> Result<(), Error> {
             |p| p.display().to_string()
         )
     );
+    println!("log               {}", daemon::log_path().display());
     println!(
         "[{}] Screen Recording  required: System Settings → Privacy & Security → Screen & System Audio Recording",
         mark(r.screen_recording)
