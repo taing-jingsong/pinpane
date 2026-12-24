@@ -90,6 +90,24 @@ pub fn run() -> Result<(), Error> {
                 label: "⌃⌥⌘F float the front window:",
                 action: float_front,
             },
+            Hotkey {
+                key: hotkeys::KEY_SPACE,
+                modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
+                label: "⌃⌥⌘Space play/pause the newest video window:",
+                action: || press_newest(MediaButton::PlayPause),
+            },
+            Hotkey {
+                key: hotkeys::KEY_LEFT,
+                modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
+                label: "⌃⌥⌘← back 10 s:",
+                action: || press_newest(MediaButton::Back),
+            },
+            Hotkey {
+                key: hotkeys::KEY_RIGHT,
+                modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
+                label: "⌃⌥⌘→ forward 10 s:",
+                action: || press_newest(MediaButton::Forward),
+            },
         ],
     );
     let _ = HOTKEY_STATUS.set(hotkey_status);
@@ -148,6 +166,14 @@ fn float_front() {
         .and_then(|w| open(w.id, size, size))
         .is_err()
     {
+        NSBeep();
+    }
+}
+
+/// Main thread: media hotkeys act on the newest `--video` session. Beeps if there is none.
+fn press_newest(button: MediaButton) {
+    let pressed = SESSIONS.with_borrow(|s| s.values().rev().any(|p| p.press_media(button)));
+    if !pressed {
         NSBeep();
     }
 }
@@ -303,6 +329,17 @@ fn handle(command: Command) -> Result<Value, Error> {
             })?;
             Ok(json!({}))
         }
+        Command::Media { id, button } => on_main(move || {
+            SESSIONS.with_borrow(|s| {
+                let panel = s.get(&id).ok_or(Error::SessionNotFound(id))?;
+                match panel.press_media(button) {
+                    true => Ok(json!({})),
+                    false => Err(Error::Platform(format!(
+                        "session {id} has no media controls: open it with --video"
+                    ))),
+                }
+            })
+        }),
         Command::Close { id } => {
             let closed = on_main(move || {
                 // Take the panels out first: they close when dropped, after the borrow ends.

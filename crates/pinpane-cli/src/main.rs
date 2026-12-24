@@ -54,6 +54,13 @@ enum Command {
         #[command(flatten)]
         look: Look,
     },
+    /// Control the video in a floating window opened with --video
+    Media {
+        /// Session ID, from `pinpane sessions`
+        id: u32,
+        #[arg(value_enum)]
+        action: MediaAction,
+    },
     /// Close a floating window
     Close {
         /// Session ID, from `pinpane sessions`
@@ -139,6 +146,18 @@ struct Source {
     /// Text contained in the window title (case-insensitive)
     #[arg(long)]
     title: Option<String>,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum MediaAction {
+    /// Play if paused, pause if playing
+    Toggle,
+    /// Back 10 seconds
+    Back,
+    /// Forward 10 seconds
+    Forward,
+    /// Mute or unmute
+    Mute,
 }
 
 #[derive(Subcommand)]
@@ -339,6 +358,17 @@ fn run(command: Command) -> Result<(), Error> {
                     .exit();
             }
             set_look(id, look)
+        }
+        Command::Media { id, action } => {
+            use pinpane_core::macos::overlay::MediaButton;
+            let button = match action {
+                MediaAction::Toggle => MediaButton::PlayPause,
+                MediaAction::Back => MediaButton::Back,
+                MediaAction::Forward => MediaButton::Forward,
+                MediaAction::Mute => MediaButton::Mute,
+            };
+            let _: serde_json::Value = ipc::call(Ipc::Media { id, button })?;
+            Ok(())
         }
         Command::Close { id, all } => {
             let reply: serde_json::Value = ipc::call(Ipc::Close {

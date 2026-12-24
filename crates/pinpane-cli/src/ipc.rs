@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use pinpane_core::macos::overlay::MediaButton;
 use pinpane_core::{Error, Rect, WindowInfo};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,8 @@ pub enum Command {
         #[serde(default)]
         bubble: Option<bool>,
     },
+    /// Presses a media bar button of a `--video` session. Replies `{}` before the page acts.
+    Media { id: u32, button: MediaButton },
     /// Closes one session, or all with `None`. Replies `{"closed": <count>}`.
     Close { id: Option<u32> },
     /// Replies `DoctorReport`.
@@ -266,6 +269,17 @@ mod tests {
                     height: 100.0
                 })),
                 bubble: None
+            }
+        );
+
+        let req: Request =
+            serde_json::from_str(r#"{"version":1,"command":"media","id":3,"button":"play_pause"}"#)
+                .unwrap();
+        assert_eq!(
+            req.command,
+            Command::Media {
+                id: 3,
+                button: MediaButton::PlayPause
             }
         );
 

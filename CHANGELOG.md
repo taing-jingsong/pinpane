@@ -21,6 +21,8 @@ All notable changes to Pinpane are listed here. The format follows
 - A `--video` floating window shows a media bar while the pointer is over it: back 10 s,
   play/pause, forward 10 s, mute, and the time. Once a second Pinpane re-reads the page, so the
   crop follows the video when the page scrolls or the browser window is resized.
+- `pinpane media <ID> toggle|back|forward|mute` controls the video of a `--video` session, and
+  hotkeys ⌃⌥⌘Space (play/pause), ⌃⌥⌘← and ⌃⌥⌘→ (10 s back and forward) control the newest one.
 
 ### Fixed
 

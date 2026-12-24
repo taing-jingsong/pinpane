@@ -47,7 +47,8 @@ struct PanelActions {
 }
 
 /// A button of the media bar, left to right.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MediaButton {
     Back,
     PlayPause,
@@ -579,6 +580,12 @@ impl Panel {
             return Err(Error::Platform("the media bar is already set".into()));
         }
         Ok(())
+    }
+
+    /// Acts as if `button` of the media bar was clicked. `false` without a bar.
+    pub fn press_media(&self, button: MediaButton) -> bool {
+        let action = self.inner.panel.ivars().media.get();
+        action.inspect(|(action, _)| action(button)).is_some()
     }
 
     /// Updates the media bar's icons and time text; does nothing without a bar.

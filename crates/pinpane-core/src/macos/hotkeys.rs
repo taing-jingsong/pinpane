@@ -13,6 +13,9 @@ pub const CONTROL: u32 = 1 << 12;
 /// Virtual key codes (kVK_ANSI_*), which follow key position, not the keyboard layout.
 pub const KEY_F: u32 = 0x03;
 pub const KEY_X: u32 = 0x07;
+pub const KEY_SPACE: u32 = 0x31;
+pub const KEY_LEFT: u32 = 0x7B;
+pub const KEY_RIGHT: u32 = 0x7C;
 
 pub struct Hotkey {
     pub key: u32,
