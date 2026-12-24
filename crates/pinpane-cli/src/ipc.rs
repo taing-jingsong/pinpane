@@ -86,6 +86,11 @@ pub struct SessionInfo {
     /// Shrunk to a bubble.
     #[serde(default)]
     pub bubble: bool,
+    /// Opened with `--video`: has media controls.
+    #[serde(default)]
+    pub video: bool,
+    #[serde(default)]
+    pub click_through: bool,
 }
 
 /// Checks that only the app itself can make: permissions belong to the process asking.

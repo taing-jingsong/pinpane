@@ -21,12 +21,20 @@ All notable changes to Pinpane are listed here. The format follows
 - A `--video` floating window shows a media bar while the pointer is over it: back 10 s,
   play/pause, forward 10 s, mute, and the time. Once a second Pinpane re-reads the page, so the
   crop follows the video when the page scrolls or the browser window is resized.
-- `pinpane media <ID> toggle|back|forward|mute` controls the video of a `--video` session, and
+- `pinpane media toggle|back|forward|mute [ID]` controls the video of a `--video` session, and
   hotkeys ⌃⌥⌘Space (play/pause), ⌃⌥⌘← and ⌃⌥⌘→ (10 s back and forward) control the newest one.
 - The menu bar menu manages floating windows: float any window or a browser video, and per
   floating window play/pause, seek, mute, opacity, click-through, bubble and close. A Status
   submenu shows permissions and browsers that would freeze hidden videos. Errors show in an
   alert.
+- `pinpane` without a command, in a terminal, opens an arrow-key menu: float a window or a
+  video from a filterable list, manage floating windows, check setup. In scripts it still prints
+  the help and exits 2.
+- `pinpane open brave` floats the window whose app name or title contains the words (a list to
+  choose from in a terminal when several match), and `pinpane video brave` is `open --video`.
+- `set`, `close` and `media` take no session ID when only one window (one video window for
+  `media`) floats; in a terminal, Pinpane asks which one when there are several.
+- `pinpane sessions` marks video windows.
 
 ### Fixed
 

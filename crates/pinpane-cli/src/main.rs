@@ -10,6 +10,8 @@ mod debug;
 #[cfg(target_os = "macos")]
 mod ipc;
 #[cfg(target_os = "macos")]
+mod tui;
+#[cfg(target_os = "macos")]
 mod video;
 
 use std::process::ExitCode;
@@ -24,8 +26,9 @@ use pinpane_core::Error;
     about = "Pin a live view of any window on top of your desktop."
 )]
 struct Cli {
+    /// Without a command, in a terminal: an interactive menu
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -41,6 +44,8 @@ enum Command {
     },
     /// Float a live view of a window, until you close it or the window closes
     Open(OpenArgs),
+    /// Float only the video in a Chromium browser window: `open --video`
+    Video(OpenArgs),
     /// List floating windows (sessions)
     Sessions {
         /// Print JSON instead of a table
@@ -49,22 +54,21 @@ enum Command {
     },
     /// Change a floating window's opacity, click-through, crop or bubble
     Set {
-        /// Session ID, from `pinpane sessions`
-        id: u32,
+        /// Session ID, from `pinpane sessions` (optional with one floating window)
+        id: Option<u32>,
         #[command(flatten)]
         look: Look,
     },
     /// Control the video in a floating window opened with --video
     Media {
-        /// Session ID, from `pinpane sessions`
-        id: u32,
         #[arg(value_enum)]
         action: MediaAction,
+        /// Session ID, from `pinpane sessions` (optional with one video window)
+        id: Option<u32>,
     },
     /// Close a floating window
     Close {
-        /// Session ID, from `pinpane sessions`
-        #[arg(required_unless_present = "all")]
+        /// Session ID, from `pinpane sessions` (optional with one floating window)
         id: Option<u32>,
         /// Close every floating window
         #[arg(long, conflicts_with = "id")]
@@ -108,7 +112,7 @@ struct OpenArgs {
     look: Look,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 struct Look {
     /// Window opacity, from 0.1 to 1
     #[arg(long, value_parser = opacity)]
@@ -135,8 +139,11 @@ impl Look {
 }
 
 #[derive(Args)]
-#[group(required = true, multiple = false)]
+#[group(multiple = false)]
 struct Source {
+    /// Words in the app name or window title, e.g. `brave` (in a terminal, without any:
+    /// choose from a list)
+    words: Vec<String>,
     /// Window ID, from `pinpane list`
     #[arg(long)]
     window_id: Option<u64>,
@@ -255,7 +262,21 @@ fn exit_code(err: &Error) -> u8 {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    let command = match Cli::parse().command {
+        Some(command) => command,
+        #[cfg(target_os = "macos")]
+        None if tui::interactive() => return finish(tui::run()),
+        // As before the menu existed: scripts get the help text and exit code 2.
+        None => {
+            eprint!("{}", <Cli as clap::CommandFactory>::command().render_help());
+            return ExitCode::from(2);
+        }
+    };
+    finish(run(command))
+}
+
+fn finish(result: Result<(), Error>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
@@ -269,7 +290,7 @@ fn main() -> ExitCode {
 
 #[cfg(target_os = "macos")]
 fn run(command: Command) -> Result<(), Error> {
-    use ipc::{Command as Ipc, SessionInfo, Target};
+    use ipc::{Command as Ipc, SessionInfo};
     use pinpane_core::{WindowId, WindowInfo};
 
     match command {
@@ -301,31 +322,8 @@ fn run(command: Command) -> Result<(), Error> {
             }
             Ok(())
         }
-        Command::Open(args) => {
-            let target = match (args.source.window_id, args.source.app, args.source.title) {
-                (Some(id), _, _) => Target::Id(id),
-                (_, Some(app), _) => Target::App(app),
-                (_, _, Some(title)) => Target::Title(title),
-                _ => unreachable!("clap requires one source"),
-            };
-            let s: SessionInfo = ipc::call(Ipc::Open {
-                target,
-                first: args.first,
-                width: args.width,
-                height: args.height,
-                video: args.video,
-            })?;
-            // A refused setting (e.g. a crop outside the window) fails the whole open.
-            if let Err(e) = set_look(s.id, args.look) {
-                let _: Result<serde_json::Value, _> = ipc::call(Ipc::Close { id: Some(s.id) });
-                return Err(e);
-            }
-            println!(
-                "Session {}: {} — {}. Close it with `pinpane close {}`.",
-                s.id, s.window.app_name, s.window.title, s.id
-            );
-            Ok(())
-        }
+        Command::Open(args) => open_args(args, false),
+        Command::Video(args) => open_args(args, true),
         Command::Sessions { json } => {
             let sessions: Vec<SessionInfo> = ipc::call(Ipc::Sessions)?;
             if json {
@@ -341,13 +339,20 @@ fn run(command: Command) -> Result<(), Error> {
                         title,
                         ..
                     } = s.window;
+                    let video = if s.video { "  (video)" } else { "" };
                     let bubble = if s.bubble { "  (bubble)" } else { "" };
-                    println!("{:>4}  {window:>8}  {app_name:<20}  {title}{bubble}", s.id);
+                    println!(
+                        "{:>4}  {window:>8}  {app_name:<20}  {title}{video}{bubble}",
+                        s.id
+                    );
                 }
             }
             Ok(())
         }
         Command::Set { id, look } => {
+            let Some(id) = session(id, false)? else {
+                return Ok(());
+            };
             if look.is_empty() {
                 // A usage mistake: let clap print it and exit 2, like other bad arguments.
                 <Cli as clap::CommandFactory>::command()
@@ -360,6 +365,9 @@ fn run(command: Command) -> Result<(), Error> {
             set_look(id, look)
         }
         Command::Media { id, action } => {
+            let Some(id) = session(id, true)? else {
+                return Ok(());
+            };
             use pinpane_core::macos::overlay::MediaButton;
             let button = match action {
                 MediaAction::Toggle => MediaButton::PlayPause,
@@ -371,9 +379,14 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Close { id, all } => {
-            let reply: serde_json::Value = ipc::call(Ipc::Close {
-                id: if all { None } else { id },
-            })?;
+            let id = match all {
+                true => None,
+                false => match session(id, false)? {
+                    Some(id) => Some(id),
+                    None => return Ok(()),
+                },
+            };
+            let reply: serde_json::Value = ipc::call(Ipc::Close { id })?;
             match reply["closed"].as_u64().unwrap_or(0) {
                 1 => println!("Closed 1 floating window."),
                 n => println!("Closed {n} floating windows."),
@@ -411,6 +424,128 @@ fn run(command: Command) -> Result<(), Error> {
         Command::Debug(DebugCommand::Poke { args }) => debug::poke(&args),
         Command::Debug(DebugCommand::Js { id, code }) => debug::js(id, &code),
         Command::Debug(DebugCommand::Ax { id, action, fx, fy }) => debug::ax(id, &action, fx, fy),
+    }
+}
+
+/// `pinpane open` and `pinpane video`.
+#[cfg(target_os = "macos")]
+fn open_args(args: OpenArgs, video: bool) -> Result<(), Error> {
+    use ipc::Target;
+    let video = video || args.video;
+    let s = args.source;
+    let target = match (s.window_id, s.app, s.title) {
+        (Some(id), _, _) => Target::Id(id),
+        (_, Some(app), _) => Target::App(app),
+        (_, _, Some(title)) => Target::Title(title),
+        _ => match find(&s.words.join(" "), video, args.first)? {
+            Some(id) => Target::Id(id),
+            None => return Ok(()), // cancelled in the list
+        },
+    };
+    open(target, video, args.width, args.height, args.look)
+}
+
+/// Floats `target` and prints its session.
+#[cfg(target_os = "macos")]
+fn open(
+    target: ipc::Target,
+    video: bool,
+    width: f64,
+    height: f64,
+    look: Look,
+) -> Result<(), Error> {
+    let s: ipc::SessionInfo = ipc::call(ipc::Command::Open {
+        target,
+        first: false,
+        width,
+        height,
+        video,
+    })?;
+    // A refused setting (e.g. a crop outside the window) fails the whole open.
+    if let Err(e) = set_look(s.id, look) {
+        let _: Result<serde_json::Value, _> = ipc::call(ipc::Command::Close { id: Some(s.id) });
+        return Err(e);
+    }
+    println!(
+        "Session {}: {} — {}. Close it with `pinpane close {}`.",
+        s.id, s.window.app_name, s.window.title, s.id
+    );
+    Ok(())
+}
+
+/// The window whose app name or title contains `words` (any window when empty; only Chromium
+/// browsers for `video`). Several: the first with `first`, else a list in a terminal, else an
+/// error. `None` when the list was cancelled.
+#[cfg(target_os = "macos")]
+fn find(words: &str, video: bool, first: bool) -> Result<Option<u64>, Error> {
+    let all: Vec<pinpane_core::WindowInfo> = ipc::call(ipc::Command::List { all: true })?;
+    let needle = words.to_lowercase();
+    let matches: Vec<_> = all
+        .into_iter()
+        .filter(|w| !video || CHROMIUM.contains(&w.app_name.as_str()))
+        .filter(|w| {
+            w.app_name.to_lowercase().contains(&needle) || w.title.to_lowercase().contains(&needle)
+        })
+        .collect();
+    match &matches[..] {
+        [] => Err(Error::WindowNotFound(match (words, video) {
+            ("", false) => "any window".into(),
+            ("", true) => "a Chromium browser".into(),
+            _ => format!("\"{words}\""),
+        })),
+        [w] => Ok(Some(w.id.0)),
+        [w, ..] if first => Ok(Some(w.id.0)),
+        _ if tui::interactive() => Ok(tui::pick_window(&matches)),
+        // Nothing to go on and no one to ask: a usage mistake, as before (exit 2).
+        _ if words.is_empty() => <Cli as clap::CommandFactory>::command()
+            .find_subcommand_mut(if video { "video" } else { "open" })
+            .expect("both commands exist")
+            .clone()
+            .bin_name(if video {
+                "pinpane video"
+            } else {
+                "pinpane open"
+            })
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "say which window: words from its app name or title, --window-id, --app or --title",
+            )
+            .exit(),
+        _ => Err(Error::AmbiguousWindow(
+            matches
+                .iter()
+                .map(|w| format!("{}  {}  {}", w.id.0, w.app_name, w.title))
+                .collect(),
+        )),
+    }
+}
+
+/// `id`, or the only floating window (only video windows with `video`); with several, a list in
+/// a terminal. `None` when the list was cancelled.
+#[cfg(target_os = "macos")]
+fn session(id: Option<u32>, video: bool) -> Result<Option<u32>, Error> {
+    if id.is_some() {
+        return Ok(id);
+    }
+    let sessions: Vec<ipc::SessionInfo> = ipc::call(ipc::Command::Sessions)?;
+    let sessions: Vec<_> = sessions.into_iter().filter(|s| !video || s.video).collect();
+    let what = if video { "video windows" } else { "windows" };
+    match &sessions[..] {
+        [] => Err(Error::Platform(format!("no floating {what}"))),
+        [s] => Ok(Some(s.id)),
+        _ if tui::interactive() => Ok(tui::pick_session(&sessions)),
+        _ => Err(Error::Platform(format!(
+            "{} floating {what}: give a session ID (see `pinpane sessions`)",
+            sessions.len()
+        ))),
+    }
+}
+
+/// `s` cut to `max` characters, with "…" when cut.
+fn short(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.to_string(),
     }
 }
 
@@ -525,6 +660,13 @@ mod tests {
     fn cli_definition_is_valid() {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn short_cuts_on_character_boundaries() {
+        assert_eq!(super::short("Brave", 10), "Brave");
+        assert_eq!(super::short("YouTube — clip", 7), "YouTube…");
+        assert_eq!(super::short("សម្រាយ Novel", 3), "សម្…");
     }
 
     #[test]

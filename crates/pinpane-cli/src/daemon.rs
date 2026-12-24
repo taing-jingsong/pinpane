@@ -175,7 +175,7 @@ fn press_newest(button: MediaButton) {
 
 /// Main thread: the menu bar menu, built each time it opens.
 fn menu() -> Vec<Entry> {
-    let title = |w: &WindowInfo| short(&format!("{} — {}", w.app_name, w.title), 60);
+    let title = |w: &WindowInfo| crate::short(&format!("{} — {}", w.app_name, w.title), 60);
     // shortcut: lists windows on the main thread (~0.1 s while the menu opens); move to a
     // background refresh if that ever feels slow.
     let windows = macos::list_windows(true).unwrap_or_default();
@@ -275,14 +275,6 @@ fn session_menu(id: u32, panel: &overlay::Panel) -> Vec<Entry> {
 
 fn check(ok: bool, what: &str) -> String {
     format!("{} {what}", if ok { "✓" } else { "⚠" })
-}
-
-/// `s` cut to `max` characters, with "…" when cut.
-fn short(s: &str, max: usize) -> String {
-    match s.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", &s[..at]),
-        None => s.to_string(),
-    }
 }
 
 /// Main thread: opens `id` from the menu, like `pinpane open`. In the background, because
@@ -403,7 +395,10 @@ fn handle(command: Command) -> Result<Value, Error> {
                     return Err(e);
                 }
                 std::thread::spawn(move || follow_video(info.id, w, crop, rx));
-                Ok(info)
+                Ok(SessionInfo {
+                    video: true,
+                    ..info
+                })
             })?)
         }
         Command::Sessions => to_json(on_main(|| {
@@ -413,6 +408,8 @@ fn handle(command: Command) -> Result<Value, Error> {
                         id,
                         window: panel.source.clone(),
                         bubble: panel.is_bubble(),
+                        video: panel.has_media(),
+                        click_through: panel.is_click_through(),
                     })
                     .collect::<Vec<_>>()
             })
@@ -514,6 +511,8 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
         id: session,
         window,
         bubble: false,
+        video: false,
+        click_through: false,
     })
 }
 
@@ -590,15 +589,5 @@ fn same_user(stream: &UnixStream) -> bool {
     let (mut uid, mut gid) = (0, 0);
     unsafe {
         libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::getuid()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn short_cuts_on_character_boundaries() {
-        assert_eq!(super::short("Brave", 10), "Brave");
-        assert_eq!(super::short("YouTube — clip", 7), "YouTube…");
-        assert_eq!(super::short("សម្រាយ Novel", 3), "សម្…");
     }
 }
