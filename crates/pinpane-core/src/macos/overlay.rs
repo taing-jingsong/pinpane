@@ -230,12 +230,12 @@ enum AxMsg {
 /// The source window now, the point at (u, v) of the picture as fractions of the window's size,
 /// and the part of the window the picture shows.
 fn source_point(
-    id: WindowId,
+    source: &WindowInfo,
     u: f64,
     v: f64,
     crop: Option<Rect>,
 ) -> Result<(WindowInfo, f64, f64, Rect), Error> {
-    let w = super::window_info(id)?;
+    let w = super::refreshed(source)?;
     let b = w.bounds;
     let c = crop.unwrap_or(Rect {
         x: 0.0,
@@ -252,19 +252,19 @@ fn source_point(
 
 /// Finds the scroll area under (u, v) of the picture, with source points per picture point.
 fn scroll_target(
-    id: WindowId,
+    source: &WindowInfo,
     u: f64,
     v: f64,
     crop: Option<Rect>,
     view_width: f64,
 ) -> Option<(ax::ScrollTarget, f64)> {
-    let (w, fx, fy, c) = source_point(id, u, v, crop).ok()?;
+    let (w, fx, fy, c) = source_point(source, u, v, crop).ok()?;
     let target = ax::ScrollTarget::at(&w, fx, fy).ok()?;
     Some((target, c.width / view_width))
 }
 
 /// Starts the scroll thread; it ends when the sender is dropped.
-fn ax_thread(id: WindowId) -> mpsc::Sender<AxMsg> {
+fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut target: Option<(ax::ScrollTarget, f64)> = None;
@@ -287,11 +287,11 @@ fn ax_thread(id: WindowId) -> mpsc::Sender<AxMsg> {
                         view_width,
                     } => {
                         apply(&mut target, std::mem::take(&mut dy));
-                        target = scroll_target(id, u, v, crop, view_width);
+                        target = scroll_target(&source, u, v, crop, view_width);
                     }
                     AxMsg::Delta(d) => dy += d,
                     AxMsg::Press { u, v, crop } => {
-                        let pressed = source_point(id, u, v, crop)
+                        let pressed = source_point(&source, u, v, crop)
                             .and_then(|(w, fx, fy, _)| ax::press(&w, fx, fy));
                         if pressed.is_err() {
                             DispatchQueue::main().exec_async(|| NSBeep());
@@ -805,7 +805,7 @@ pub fn open_panel(
         crop: Cell::new(None),
         size: Cell::new((source.bounds.width, source.bounds.height)),
         last_scroll: Cell::new(None),
-        ax_worker: ax_thread(id),
+        ax_worker: ax_thread(source.clone()),
         source: source.clone(),
         callbacks: Cell::new(0),
         gone: Cell::new(0),
@@ -860,11 +860,12 @@ pub fn open_panel(
                 inner.press(event);
             }
         }));
+    let raised = source.clone();
     let _ = inner.panel.ivars().double_click.set(Box::new(move || {
         // Look the window up again: it may have moved since the panel opened.
         // shortcut: blocks the main thread until the app answers (AX timeout ~6 s if it hangs);
         // move to a background queue if a hung source app ever freezes Pinpane.
-        if super::window_info(id)
+        if super::refreshed(&raised)
             .and_then(|w| super::ax::raise(&w))
             .is_err()
         {

@@ -116,6 +116,16 @@ pub fn window_info(id: WindowId) -> Result<WindowInfo, Error> {
     to_info(&window, std::process::id()).ok_or_else(|| not_found(id))
 }
 
+/// `source` where it is now. Unlike `window_info`, needs no Screen Recording permission: the
+/// window server gives bounds to anyone (spike E7, picked windows).
+pub(crate) fn refreshed(source: &WindowInfo) -> Result<WindowInfo, Error> {
+    let bounds = window_bounds(source.id)?.ok_or_else(|| not_found(source.id))?;
+    Ok(WindowInfo {
+        bounds,
+        ..source.clone()
+    })
+}
+
 /// Finds a capturable window by ID, including windows on other Spaces.
 pub(crate) fn find_window(id: WindowId) -> Result<Retained<SCWindow>, Error> {
     let content = shareable_content(false)?;

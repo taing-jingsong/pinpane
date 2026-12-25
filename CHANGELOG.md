@@ -10,6 +10,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 - A floating window follows its source's size: after the source is resized or goes fullscreen,
   it shows the new size sharply and takes the new shape (it kept the old size before).
+- Double-click (jump to the source) and ⌘-click / scroll on a picked window work without Screen
+  Recording permission; they beeped before.
 
 ## [0.7.0] - 2026-12-25
 
