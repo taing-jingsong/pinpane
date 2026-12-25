@@ -1,6 +1,5 @@
-# Checks every push and pull request (plan §20). A Windows job is added with the Windows
-# backend (Phase 6). Capture needs Screen Recording permission, which hosted runners lack,
-# so CI builds and runs unit tests only.
+# Same checks as CLAUDE.md's "before a commit". No capture tests: they need the signed app and
+# Screen Recording permission, which a CI runner doesn't have.
 name: CI
 
 on:
@@ -8,12 +7,14 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  macos:
+  check:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,4 +24,3 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo build --workspace --release

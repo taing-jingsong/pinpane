@@ -6,6 +6,10 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- CI: fmt, clippy and tests on GitHub Actions (macOS) for every push to main and every pull request.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
