@@ -179,6 +179,10 @@ struct Source {
     /// Click the window in the macOS window picker
     #[arg(long)]
     pick: bool,
+    /// Float a rectangle of the screen instead of a window: X,Y,WIDTH,HEIGHT in points from the
+    /// main display's top-left corner, or nothing to drag one out (Esc cancels)
+    #[arg(long, value_name = "X,Y,W,H", num_args = 0..=1, value_parser = region, allow_hyphen_values = true)]
+    region: Option<Option<pinpane_core::Rect>>,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -255,6 +259,13 @@ fn crop(s: &str) -> Result<ipc::Crop, String> {
             height,
         })),
         _ => Err("expected X,Y,WIDTH,HEIGHT (four numbers) or off".into()),
+    }
+}
+
+fn region(s: &str) -> Result<pinpane_core::Rect, String> {
+    match crop(s) {
+        Ok(ipc::Crop::Area(r)) => Ok(r),
+        _ => Err("expected X,Y,WIDTH,HEIGHT (four numbers)".into()),
     }
 }
 
@@ -489,6 +500,7 @@ fn open_args(args: OpenArgs, video: bool) -> Result<(), Error> {
         (_, Some(app), _) => Target::App(app),
         (_, _, Some(title)) => Target::Title(title),
         _ if s.pick => Target::Pick,
+        _ if s.region.is_some() => Target::Region(s.region.flatten()),
         _ => match find(&s.words.join(" "), video, args.first)? {
             Some(id) => Target::Id(id),
             None => return Ok(()), // cancelled in the list

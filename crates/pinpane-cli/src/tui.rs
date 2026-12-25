@@ -102,6 +102,7 @@ pub fn run() -> Result<(), Error> {
             "Pick a window (macOS picker)".to_string(),
             "Float a window".to_string(),
             "Float a video".to_string(),
+            "Float a region of the screen (drag a rectangle)".to_string(),
             format!("Floating windows ({})", sessions.len()),
             "Close all floating windows".to_string(),
             "Check setup".to_string(),
@@ -116,13 +117,18 @@ pub fn run() -> Result<(), Error> {
             }
             Some(1) => float(false),
             Some(2) => float(true),
-            Some(3) => manage(&sessions),
-            Some(4) => crate::run(crate::Command::Close {
+            Some(3) => {
+                println!("Drag a rectangle (Esc cancels)…");
+                let region = Target::Region(None);
+                crate::open(region, None, None, None, crate::Look::default())
+            }
+            Some(4) => manage(&sessions),
+            Some(5) => crate::run(crate::Command::Close {
                 id: None,
                 all: true,
             }),
-            Some(5) => crate::run(crate::Command::Doctor),
-            Some(6) => return crate::run(crate::Command::Stop),
+            Some(6) => crate::run(crate::Command::Doctor),
+            Some(7) => return crate::run(crate::Command::Stop),
             _ => return Ok(()),
         };
         if let Err(e) = done {

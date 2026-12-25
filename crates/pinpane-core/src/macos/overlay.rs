@@ -344,6 +344,8 @@ struct Inner {
     opacity: Cell<f64>,
     /// Fades the window while the pointer is over it (`Panel::set_fade`).
     fade: RefCell<Option<Retained<NSTimer>>>,
+    /// Shows a screen region, not a window: no source window to check or follow.
+    region: bool,
 }
 
 /// Opacity of a window faded on hover (F25).
@@ -370,6 +372,11 @@ struct MediaBar {
 impl Inner {
     /// See `Panel::set_crop`.
     fn set_crop(&self, crop: Option<Rect>) -> Result<(), Error> {
+        if self.region {
+            return Err(Error::Platform(
+                "a screen region can't be cropped: float a smaller region instead".into(),
+            ));
+        }
         let (w, h) = self.capture.set_crop(crop)?;
         self.crop.set(crop);
         if crop.is_none() {
@@ -387,7 +394,7 @@ impl Inner {
     /// Whole-window capture: when the source changes size (resized, fullscreen), capture it at
     /// its new size and take its shape (spike E2).
     fn follow_size(&self) {
-        if self.bubbled.get() || self.crop.get().is_some() {
+        if self.region || self.bubbled.get() || self.crop.get().is_some() {
             return;
         }
         let Ok(Some(b)) = super::window_bounds(self.source.id) else {
@@ -432,6 +439,9 @@ impl Inner {
     /// Whether the source window closed while its app runs: ScreenCaptureKit doesn't say so.
     /// Checked once a second.
     fn source_gone(&self) -> bool {
+        if self.region {
+            return false;
+        }
         // A live window delivers ~30 callbacks a second even when idle or on another desktop;
         // closed and minimized windows deliver none, and a bubble's capture is paused.
         let calls = self.capture.stats.callbacks.load(Ordering::Relaxed);
@@ -743,6 +753,11 @@ impl Panel {
         self.inner.crop.get()
     }
 
+    /// The screen region shown, for a region window (F26).
+    pub fn region(&self) -> Option<Rect> {
+        self.inner.region.then_some(self.source.bounds)
+    }
+
     /// The window's frame in screen points (AppKit's: origin at the bottom left).
     pub fn frame(&self) -> Rect {
         let f = self.inner.panel.frame();
@@ -775,22 +790,42 @@ impl Panel {
     }
 }
 
-/// Opens a floating window showing `id`, sized to fit in `max_width`×`max_height` points.
-/// Must run on the main thread of an app whose event loop runs (or will run). A `picked` window
-/// (then `id` is its ID) is shown without Screen Recording permission.
+/// What a floating window shows.
+pub enum Source<'a> {
+    Window(WindowId),
+    /// Chosen in the system picker: shown without Screen Recording permission.
+    Picked(&'a super::picker::Picked),
+    /// A rectangle of the screen (F26), in points from the main display's top-left corner.
+    Region(Rect),
+}
+
+/// Stands in for the source window of a region: ID 0, no app.
+fn region_info(r: Rect) -> WindowInfo {
+    WindowInfo {
+        id: WindowId(0),
+        title: format!("{:.0}×{:.0} at {:.0},{:.0}", r.width, r.height, r.x, r.y),
+        app_name: "Screen region".into(),
+        process_id: 0,
+        bounds: r,
+    }
+}
+
+/// Opens a floating window showing `what`, sized to fit in `max_width`×`max_height` points.
+/// Must run on the main thread of an app whose event loop runs (or will run).
 pub fn open_panel(
-    id: WindowId,
-    picked: Option<&super::picker::Picked>,
+    what: Source,
     max_width: f64,
     max_height: f64,
     on_close: OnClose,
 ) -> Result<Panel, Error> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| Error::Platform("open_panel must run on the main thread".into()))?;
-    let source = match picked {
-        Some(p) => p.info.clone(),
-        None => super::window_info(id)?,
+    let source = match &what {
+        Source::Window(id) => super::window_info(*id)?,
+        Source::Picked(p) => p.info.clone(),
+        Source::Region(r) => region_info(*r),
     };
+    let region = matches!(what, Source::Region(_));
 
     let (w, h) = (source.bounds.width, source.bounds.height);
     let (fw, fh) = crate::geometry::fit(w, h, max_width, max_height);
@@ -846,9 +881,10 @@ pub fn open_panel(
         let stopped = stopped.clone();
         DispatchQueue::main().exec_async(move || stopped(Some(err)));
     });
-    let capture = match picked {
-        Some(p) => capture::start_picked(p, 30, Some(layer), Some(on_stop))?,
-        None => capture::start(id, 30, Some(layer), Some(on_stop))?,
+    let capture = match what {
+        Source::Window(id) => capture::start(id, 30, Some(layer), Some(on_stop))?,
+        Source::Picked(p) => capture::start_picked(p, 30, Some(layer), Some(on_stop))?,
+        Source::Region(r) => capture::start_region(r, 30, Some(layer), Some(on_stop))?,
     };
     panel.orderFrontRegardless();
     let (bubble, bubble_view) = make_bubble(mtm, source.process_id as i32);
@@ -899,6 +935,7 @@ pub fn open_panel(
         notice: OnceCell::new(),
         opacity: Cell::new(1.0),
         fade: RefCell::default(),
+        region,
     });
     let weak = Rc::downgrade(&inner);
     let check = RcBlock::new(move |timer: NonNull<NSTimer>| {

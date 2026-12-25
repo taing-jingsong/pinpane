@@ -11,6 +11,10 @@ All notable changes to Pinpane are listed here. The format follows
 - Fade on hover: a floating window turns almost transparent while the pointer is over it, to
   show what's behind. Per window from the right-click or menu bar menu, `--fade on|off` on
   `open`/`set`, or `fade = true` in the config for new windows. Not on video windows.
+- Float a region of the screen instead of a window: `pinpane open --region X,Y,W,H` (points
+  from the main display's top-left corner), or `--region` alone to drag out a rectangle (Esc
+  cancels). Also "Float a Region…" in the menu bar and the terminal menu. Regions are restored
+  with the session.
 
 ## [0.8.0] - 2026-12-25
 

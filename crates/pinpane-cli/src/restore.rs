@@ -19,6 +19,9 @@ pub struct Saved {
     pub bubble: bool,
     #[serde(default)]
     pub fade: bool,
+    /// A screen region (F26), reopened as is instead of looking for a window.
+    #[serde(default)]
+    pub region: Option<Rect>,
 }
 
 pub fn path() -> PathBuf {
@@ -98,6 +101,7 @@ mod tests {
             crop: None,
             bubble: false,
             fade: true,
+            region: None,
         };
         let two = [window(1, "Code", "main.rs"), window(2, "Code", "README.md")];
         assert_eq!(find(&saved, &two, &[]), Some(WindowId(2)));

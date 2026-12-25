@@ -10,6 +10,7 @@ pub mod input;
 pub mod menubar;
 pub mod overlay;
 pub mod picker;
+pub mod selector;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -140,7 +141,9 @@ fn not_found(id: WindowId) -> Error {
 }
 
 /// Snapshot of capturable windows. Blocks until ScreenCaptureKit answers (max 10 s).
-fn shareable_content(on_screen_only: bool) -> Result<Retained<SCShareableContent>, Error> {
+pub(crate) fn shareable_content(
+    on_screen_only: bool,
+) -> Result<Retained<SCShareableContent>, Error> {
     // shortcut: SCShareableContent is an immutable snapshot (Sendable in Swift), so moving it
     // across threads is safe; objc2 just doesn't mark it Send. Revisit if objc2 adds the impl.
     struct SendContent(Retained<SCShareableContent>);

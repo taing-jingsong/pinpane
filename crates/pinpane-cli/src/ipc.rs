@@ -88,6 +88,8 @@ pub enum Target {
     Title(String),
     /// Ask the user with the system window picker.
     Pick,
+    /// A rectangle of the screen (F26), or `None` to let the user drag one out.
+    Region(Option<Rect>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -173,7 +175,7 @@ pub fn request(command: Command, autostart: bool) -> Result<Value, Error> {
     // with the picker it waits for the user (the daemon gives up after 2 minutes).
     let wait = match &command {
         Command::Open {
-            target: Target::Pick,
+            target: Target::Pick | Target::Region(None),
             ..
         } => 130,
         _ => 30,

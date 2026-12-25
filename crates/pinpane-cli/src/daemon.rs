@@ -25,7 +25,7 @@ use objc2_foundation::NSTimer;
 use pinpane_core::macos::hotkeys::{self, Hotkey};
 use pinpane_core::macos::menubar::Entry;
 use pinpane_core::macos::overlay::MediaButton;
-use pinpane_core::macos::{self, input, menubar, overlay, picker};
+use pinpane_core::macos::{self, input, menubar, overlay, picker, selector};
 use pinpane_core::{Error, Rect, Selector, WindowId, WindowInfo};
 use serde_json::{Value, json};
 
@@ -218,7 +218,7 @@ fn close_all() {
 fn float_front() {
     let opened = crate::config::load().and_then(|c| {
         let w = macos::front_window()?;
-        open(w.id, None, &c.window)
+        open(overlay::Source::Window(w.id), &c.window)
     });
     if let Err(e) = opened {
         log(&format!("float front window: {e}"));
@@ -260,6 +260,9 @@ fn menu() -> Vec<Entry> {
     let mut entries = vec![
         Entry::action("Pick a Window…", || {
             open_in_background(Target::Pick, false)
+        }),
+        Entry::action("Float a Region…", || {
+            open_in_background(Target::Region(None), false)
         }),
         Entry::Submenu("Float Window".into(), float(false)),
         Entry::Submenu("Float Video".into(), float(true)),
@@ -370,6 +373,30 @@ fn open_in_background(target: Target, video: bool) {
 
 const NOT_PICKED: &str = "no window picked";
 
+/// Off the main thread: lets the user drag out a screen region (F26) and waits for it.
+fn select_region() -> Result<Rect, Error> {
+    let (tx, rx) = mpsc::channel();
+    on_main(move || {
+        let mtm = MainThreadMarker::new().expect("on_main runs on the main thread");
+        selector::select(
+            mtm,
+            Box::new(move |region| {
+                let _ = tx.send(region);
+            }),
+        );
+    });
+    match rx.recv_timeout(Duration::from_secs(120)) {
+        Ok(Some(r)) => Ok(r),
+        Ok(None) => Err(Error::Platform(NOT_PICKED.into())),
+        Err(_) => {
+            on_main(selector::cancel); // don't leave the screen dimmed
+            Err(Error::Platform(
+                "no region selected within 2 minutes".into(),
+            ))
+        }
+    }
+}
+
 /// Off the main thread: shows the system window picker and waits for the user's choice.
 fn pick() -> Result<picker::Picked, Error> {
     let (tx, rx) = mpsc::channel();
@@ -462,14 +489,20 @@ fn handle(command: Command) -> Result<Value, Error> {
                     "width and height must be at least 50".into(),
                 ));
             }
-            let (id, picked) = match target {
-                Target::Id(id) => (WindowId(id), None),
-                Target::App(app) => (find(&Selector::App(app), first)?, None),
-                Target::Title(title) => (find(&Selector::Title(title), first)?, None),
+            if video && matches!(target, Target::Region(_)) {
+                return Err(Error::Platform(
+                    "--video needs a window, not a region".into(),
+                ));
+            }
+            let (id, picked, region) = match target {
+                Target::Id(id) => (WindowId(id), None, None),
+                Target::App(app) => (find(&Selector::App(app), first)?, None, None),
+                Target::Title(title) => (find(&Selector::Title(title), first)?, None, None),
                 Target::Pick => {
                     let picked = pick()?;
-                    (picked.info.id, Some(picked))
+                    (picked.info.id, Some(picked), None)
                 }
+                Target::Region(r) => (WindowId(0), None, Some(r.map_or_else(select_region, Ok)?)),
             };
             // Before the window opens, so a page without a video opens nothing. Off the main
             // thread: osascript takes 0.2 s, more on first use.
@@ -483,7 +516,12 @@ fn handle(command: Command) -> Result<Value, Error> {
             // A video window is found again (PiP), so its pick doesn't apply.
             let picked = picked.filter(|_| video.is_none());
             to_json(on_main(move || {
-                let info = open(id, picked.as_ref(), &window)?;
+                let what = match (region, &picked) {
+                    (Some(r), _) => overlay::Source::Region(r),
+                    (None, Some(p)) => overlay::Source::Picked(p),
+                    (None, None) => overlay::Source::Window(id),
+                };
+                let info = open(what, &window)?;
                 let Some(v) = video else {
                     return Ok(info);
                 };
@@ -607,11 +645,7 @@ fn to_json(value: impl serde::Serialize) -> Result<Value, Error> {
 
 /// Main thread: opens a floating window and keeps it as a new session.
 /// Main thread: floats `id` with the config's size and opacity.
-fn open(
-    id: WindowId,
-    picked: Option<&picker::Picked>,
-    config: &crate::config::Window,
-) -> Result<SessionInfo, Error> {
+fn open(what: overlay::Source, config: &crate::config::Window) -> Result<SessionInfo, Error> {
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
     // because this can run inside the window's close notification.
@@ -625,7 +659,7 @@ fn open(
             drop(panel);
         });
     });
-    let panel = overlay::open_panel(id, picked, config.width, config.height, on_close)?;
+    let panel = overlay::open_panel(what, config.width, config.height, on_close)?;
     panel.set_opacity(config.opacity);
     panel.set_fade(config.fade);
     let window = panel.source.clone();
@@ -661,6 +695,7 @@ fn save_sessions() {
                     crop: p.crop(),
                     bubble: p.is_bubble(),
                     fade: p.is_fade(),
+                    region: p.region(),
                 };
                 saved.insert(id, saved_window);
             }
@@ -711,11 +746,18 @@ fn restore_found(windows: &[WindowInfo]) {
         SESSIONS.with_borrow(|s| s.values().map(|p| p.source.id).collect());
     let mut left = vec![];
     for saved in PENDING.take() {
-        let reopened = restore::find(&saved, windows, &taken).map(|id| (id, reopen(id, &saved)));
-        match reopened {
-            Some((id, Ok(()))) => {
+        let what = match saved.region {
+            Some(r) => Some(overlay::Source::Region(r)),
+            None => restore::find(&saved, windows, &taken).map(overlay::Source::Window),
+        };
+        let id = match &what {
+            Some(overlay::Source::Window(id)) => Some(*id),
+            _ => None,
+        };
+        match what.map(|what| reopen(what, &saved)) {
+            Some(Ok(())) => {
                 log(&format!("restored {} — {}", saved.app, saved.title));
-                taken.push(id);
+                taken.extend(id);
             }
             _ => left.push(saved),
         }
@@ -723,10 +765,10 @@ fn restore_found(windows: &[WindowInfo]) {
     PENDING.set(left);
 }
 
-/// Main thread: floats `id` as `saved` was.
-fn reopen(id: WindowId, saved: &restore::Saved) -> Result<(), Error> {
+/// Main thread: floats `what` as `saved` was.
+fn reopen(what: overlay::Source, saved: &restore::Saved) -> Result<(), Error> {
     let config = crate::config::load()?;
-    let info = open(id, None, &config.window)?;
+    let info = open(what, &config.window)?;
     SESSIONS.with_borrow(|s| {
         let p = &s[&info.id];
         if saved.crop.is_some() {

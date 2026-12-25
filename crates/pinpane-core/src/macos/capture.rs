@@ -14,7 +14,7 @@ use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_se
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetIOSurface, CVPixelBufferGetWidth};
-use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
+use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_io_surface::IOSurfaceRef;
 use objc2_quartz_core::CALayer;
 use objc2_screen_capture_kit::{
@@ -253,6 +253,66 @@ pub fn start_picked(
     on_stop: Option<OnStop>,
 ) -> Result<Capture, Error> {
     start_filter(picked.info.id, &picked.filter, fps, layer, on_stop)
+}
+
+/// Starts capturing `region` of the screen (F26): points from the main display's top-left corner,
+/// inside one display. Pinpane's own windows never show (they are excluded from capture).
+pub fn start_region(
+    region: Rect,
+    fps: u32,
+    layer: Option<Retained<CALayer>>,
+    on_stop: Option<OnStop>,
+) -> Result<Capture, Error> {
+    // Written so NaN fails too.
+    if !(region.width >= 10.0 && region.height >= 10.0) {
+        return Err(Error::Platform(
+            "a region must be at least 10×10 points".into(),
+        ));
+    }
+    unsafe { super::CGMainDisplayID() };
+    // On-screen only: the full list (with off-screen windows) comes back without displays.
+    let content = super::shareable_content(true)?;
+    let inside = |f: CGRect| {
+        region.x >= f.origin.x
+            && region.y >= f.origin.y
+            && region.x + region.width <= f.origin.x + f.size.width
+            && region.y + region.height <= f.origin.y + f.size.height
+    };
+    let displays = unsafe { content.displays() };
+    let display = displays
+        .iter()
+        .find(|d| inside(unsafe { d.frame() }))
+        .ok_or_else(|| {
+            let list: Vec<String> = displays
+                .iter()
+                .map(|d| {
+                    let f = unsafe { d.frame() };
+                    format!(
+                        "{:.0},{:.0},{:.0},{:.0}",
+                        f.origin.x, f.origin.y, f.size.width, f.size.height
+                    )
+                })
+                .collect();
+            Error::Platform(format!(
+                "the region must lie inside one display (X,Y,W,H): {}",
+                list.join("; ")
+            ))
+        })?;
+    let origin = unsafe { display.frame() }.origin;
+    let filter = unsafe {
+        SCContentFilter::initWithDisplay_excludingWindows(
+            SCContentFilter::alloc(),
+            &display,
+            &NSArray::new(),
+        )
+    };
+    let capture = start_filter(WindowId(0), &filter, fps, layer, on_stop)?;
+    capture.set_crop(Some(Rect {
+        x: region.x - origin.x,
+        y: region.y - origin.y,
+        ..region
+    }))?;
+    Ok(capture)
 }
 
 fn start_filter(
