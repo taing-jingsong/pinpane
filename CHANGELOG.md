@@ -6,12 +6,15 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
 ### Added
 
 - App icon (a window with a pin), shown in System Settings, permission prompts, Login Items and
   Finder. `scripts/make-icon.sh` redraws `assets/Pinpane.icns`.
 - `scripts/bundle-macos.sh --release`: optimized, signed app zipped to
   `target/Pinpane-<version>.zip` (not notarized), with download instructions in the README.
+- `docs/compatibility.md`: tested macOS versions, apps and browsers, and what isn't tested.
 
 ## [0.9.1] - 2026-12-25
 
@@ -252,7 +255,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/OWNER/pinpane/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/OWNER/pinpane/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/OWNER/pinpane/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/OWNER/pinpane/compare/v0.7.1...v0.8.0

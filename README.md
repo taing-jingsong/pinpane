@@ -89,6 +89,8 @@ Details: [docs/development.md](docs/development.md).
 
 ## Known limitations
 
+What was tested on which macOS versions and apps: [docs/compatibility.md](docs/compatibility.md).
+
 - macOS only; Windows is planned (plan §9).
 - Plain clicks don't reach the source app; ⌘-clicks (buttons only) and scrolls reach it only in native Mac apps (see [docs/feasibility.md](docs/feasibility.md), spikes E5 and E8).
 - Protected content (e.g. DRM video) shows black, by design.

@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 IDENTITY="${PINPANE_SIGN_IDENTITY:-Pinpane Dev}" # falls back to Apple Development, see below
 APP=target/macos/Pinpane.app
 BIN=pinpane
-VERSION=0.9.1
+VERSION=0.10.0
 PROFILE=debug
 if [[ "${1:-}" == "--release" ]]; then
     APP=target/macos-release/Pinpane.app # not the dev app: a running daemon uses that one
