@@ -14,6 +14,12 @@ All notable changes to Pinpane are listed here. The format follows
   connected is ignored, so the window opens centered instead of off-screen.
 - A window picker left alone for 2 minutes is put away, instead of staying on screen and
   ignoring the choice.
+- Float a Region: a drag that starts on the hint label in the middle now selects too.
+- "did not start within 5 s" now names the log file, `$TMPDIR/pinpane-daemon.log`.
+
+### Removed
+
+- `pinpane debug pick-capture` (the E7 spike; `pinpane open --pick` does the same).
 
 ## [0.9.0] - 2026-12-25
 

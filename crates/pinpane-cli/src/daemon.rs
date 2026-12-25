@@ -646,8 +646,7 @@ fn to_json(value: impl serde::Serialize) -> Result<Value, Error> {
     Ok(serde_json::to_value(value).expect("plain data serializes"))
 }
 
-/// Main thread: opens a floating window and keeps it as a new session.
-/// Main thread: floats `id` with the config's size and opacity.
+/// Main thread: floats `what` with the config's size and opacity, as a new session.
 fn open(what: overlay::Source, config: &crate::config::Window) -> Result<SessionInfo, Error> {
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
@@ -687,13 +686,12 @@ fn open(what: overlay::Source, config: &crate::config::Window) -> Result<Session
 
 /// Main thread, every 2 s: writes `sessions.json` when the floating windows changed (F19).
 fn save_sessions() {
-    let list = SESSIONS.with_borrow(|s| {
-        SAVED.with_borrow_mut(|saved| {
-            let gone = SOURCE_GONE.with_borrow(|g| g.clone());
-            saved.retain(|id, _| s.contains_key(id) || gone.contains(id));
-            // Video windows need Picture in Picture started again: not restored.
-            for (&id, p) in s.iter().filter(|(_, p)| !p.has_media()) {
-                let saved_window = restore::Saved {
+    // Video windows need Picture in Picture started again: not restored.
+    let open: Vec<(u32, restore::Saved)> = SESSIONS.with_borrow(|s| {
+        s.iter()
+            .filter(|(_, p)| !p.has_media())
+            .map(|(&id, p)| {
+                let w = restore::Saved {
                     app: p.source.app_name.clone(),
                     title: p.source.title.clone(),
                     frame: p.frame(),
@@ -704,19 +702,13 @@ fn save_sessions() {
                     fade: p.is_fade(),
                     region: p.region(),
                 };
-                saved.insert(id, saved_window);
-            }
-            // A window floated again replaces its entry from before its source closed.
-            let live: Vec<(String, String)> = s
-                .values()
-                .map(|p| (p.source.app_name.clone(), p.source.title.clone()))
-                .collect();
-            saved.retain(|id, w| {
-                s.contains_key(id) || !live.contains(&(w.app.clone(), w.title.clone()))
-            });
-            let pending = PENDING.with_borrow(|p| p.clone());
-            saved.values().cloned().chain(pending).collect::<Vec<_>>()
-        })
+                (id, w)
+            })
+            .collect()
+    });
+    let list = SAVED.with_borrow_mut(|saved| {
+        let gone = SOURCE_GONE.with_borrow(|g| g.clone());
+        PENDING.with_borrow(|pending| restore::merge(saved, open, &gone, pending))
     });
     if WRITTEN.with_borrow(|w| w.as_ref() != Some(&list)) {
         match restore::save(&list) {

@@ -48,6 +48,13 @@ define_class!(
             true
         }
 
+        /// Every click is the selector's, also on the hint label in the middle. It fills its
+        /// window, so any point asked about is inside.
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+            (self as *const Self).cast_mut().cast()
+        }
+
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
             self.addCursorRect_cursor(self.bounds(), &NSCursor::crosshairCursor());
@@ -117,6 +124,10 @@ fn to_global(r: NSRect) -> Rect {
     let main_height = NSScreen::screens(mtm)
         .firstObject()
         .map_or(0.0, |s| s.frame().size.height);
+    flip(r, main_height)
+}
+
+fn flip(r: NSRect, main_height: f64) -> Rect {
     Rect {
         x: r.origin.x,
         y: main_height - (r.origin.y + r.size.height),
@@ -230,5 +241,28 @@ pub fn select(mtm: MainThreadMarker, on_select: OnSelect) {
 pub fn cancel() {
     if let Some(view) = CURRENT.with_borrow(|c| c.clone()) {
         view.finish(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flips_to_top_left_points() {
+        // A 100×50 rectangle at the very top of a 1169-point main display.
+        let r = NSRect::new(NSPoint::new(20.0, 1119.0), NSSize::new(100.0, 50.0));
+        let flipped = flip(r, 1169.0);
+        assert_eq!((flipped.x, flipped.y), (20.0, 0.0));
+        assert_eq!((flipped.width, flipped.height), (100.0, 50.0));
+        // A display above the main one has negative y.
+        assert_eq!(
+            flip(
+                NSRect::new(NSPoint::new(0.0, 1200.0), NSSize::new(10.0, 10.0)),
+                1169.0
+            )
+            .y,
+            -41.0
+        );
     }
 }

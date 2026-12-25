@@ -1,6 +1,7 @@
 //! Session restore (F19): the floating windows open when Pinpane stops, in `sessions.json` next
 //! to the config file, reopened at the next start when the config says `restore = true`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use pinpane_core::{Rect, WindowId, WindowInfo};
@@ -34,6 +35,25 @@ pub fn load() -> Vec<Saved> {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
+}
+
+/// What `sessions.json` should hold, by session id: the `open` windows, ones kept in `saved`
+/// whose source closed (`gone`) unless floated again under a new session, and `pending` restores.
+pub fn merge(
+    saved: &mut BTreeMap<u32, Saved>,
+    open: Vec<(u32, Saved)>,
+    gone: &BTreeSet<u32>,
+    pending: &[Saved],
+) -> Vec<Saved> {
+    saved.retain(|id, w| {
+        open.iter().any(|(o, _)| o == id)
+            || gone.contains(id)
+                && !open
+                    .iter()
+                    .any(|(_, o)| o.app == w.app && o.title == w.title)
+    });
+    saved.extend(open);
+    saved.values().chain(pending).cloned().collect()
 }
 
 pub fn save(list: &[Saved]) -> std::io::Result<()> {
@@ -114,6 +134,26 @@ mod tests {
         );
         assert_eq!(find(&saved, &[window(5, "Safari", "README.md")], &[]), None);
         let json = serde_json::to_string(std::slice::from_ref(&saved)).unwrap();
-        assert_eq!(serde_json::from_str::<Vec<Saved>>(&json).unwrap(), [saved]);
+        assert_eq!(
+            serde_json::from_str::<Vec<Saved>>(&json).unwrap(),
+            std::slice::from_ref(&saved)
+        );
+
+        // merge: 1 open, 2 source gone, 3 closed by the user, 4 gone but floated again as 5.
+        let named = |title: &str| Saved {
+            title: title.into(),
+            ..saved.clone()
+        };
+        let mut kept = BTreeMap::from([
+            (1, named("a")),
+            (2, named("b")),
+            (3, named("c")),
+            (4, named("d")),
+        ]);
+        let open = vec![(1, named("a")), (5, named("d"))];
+        let list = merge(&mut kept, open, &BTreeSet::from([2, 4]), &[named("p")]);
+        let titles: Vec<&str> = list.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["a", "b", "d", "p"]);
+        assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [1, 2, 5]);
     }
 }

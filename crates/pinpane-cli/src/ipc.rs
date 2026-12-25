@@ -222,7 +222,8 @@ fn connect(autostart: bool) -> Result<UnixStream, Error> {
             Ok(stream) => return Ok(stream),
             Err(e) if Instant::now() > deadline => {
                 return Err(Error::DaemonUnreachable(format!(
-                    "it did not start within 5 s ({e}). Log: Console.app, process pinpane"
+                    "it did not start within 5 s ({e}). Log: {}",
+                    crate::daemon::log_path().display()
                 )));
             }
             Err(_) => {}

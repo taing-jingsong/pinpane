@@ -8,45 +8,6 @@ pub fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core
     Ok(())
 }
 
-/// Spike E7: show the system window picker, then capture the picked window through the picker's
-/// own filter, without the window lookup that needs Screen Recording permission.
-pub fn pick_capture(secs: u64) -> Result<(), pinpane_core::Error> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-    use objc2_foundation::{NSDate, NSRunLoop};
-    use pinpane_core::macos::{capture, picker};
-
-    println!(
-        "Screen Recording permission: {}",
-        pinpane_core::macos::screen_capture_allowed()
-    );
-    let mtm = MainThreadMarker::new().expect("debug commands run on the main thread");
-    NSApplication::sharedApplication(mtm)
-        .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let (tx, rx) = std::sync::mpsc::channel();
-    picker::pick(
-        Box::new(move |picked| {
-            let _ = tx.send(picked);
-        }),
-        "dev.pinpane.app",
-    );
-    println!("pick a window in the macOS picker…");
-    let picked = loop {
-        if let Ok(picked) = rx.try_recv() {
-            break picked;
-        }
-        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.1));
-    };
-    let picked = picked?.ok_or_else(|| pinpane_core::Error::Platform("no window picked".into()))?;
-    let cap = capture::start_picked(&picked, 30, None, None)?;
-    println!(
-        "capturing picked window {} ({}) for {secs} s at max 30 FPS",
-        picked.info.id.0, picked.info.app_name
-    );
-    report(&cap, secs);
-    Ok(())
-}
-
 fn report(cap: &pinpane_core::macos::capture::Capture, secs: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::{Duration, Instant};
