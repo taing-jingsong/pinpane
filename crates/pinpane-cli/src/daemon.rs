@@ -410,7 +410,10 @@ fn pick() -> Result<picker::Picked, Error> {
         Ok(Ok(Some(picked))) => Ok(picked),
         Ok(Ok(None)) => Err(Error::Platform(NOT_PICKED.into())),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err(Error::Platform("no window picked within 2 minutes".into())),
+        Err(_) => {
+            on_main(picker::cancel); // a picker left on screen would ignore the choice
+            Err(Error::Platform("no window picked within 2 minutes".into()))
+        }
     }
 }
 
@@ -652,7 +655,11 @@ fn open(what: overlay::Source, config: &crate::config::Window) -> Result<Session
     let on_close: overlay::OnClose = Arc::new(move |err| {
         let source_gone = err.is_some();
         DispatchQueue::main().exec_async(move || {
-            if source_gone {
+            // Kept for restore only if the source's app quit too (logout); a window closed in a
+            // running app was closed on purpose.
+            let pid = SESSIONS.with_borrow(|s| s.get(&session).map(|p| p.source.process_id));
+            let app_quit = pid.is_some_and(|pid| unsafe { libc::kill(pid as i32, 0) } != 0);
+            if source_gone && app_quit {
                 SOURCE_GONE.with_borrow_mut(|g| g.insert(session));
             }
             let panel = SESSIONS.with_borrow_mut(|s| s.remove(&session));
@@ -769,20 +776,32 @@ fn restore_found(windows: &[WindowInfo]) {
 fn reopen(what: overlay::Source, saved: &restore::Saved) -> Result<(), Error> {
     let config = crate::config::load()?;
     let info = open(what, &config.window)?;
+    // The window is open: a setting that no longer fits is logged, not retried (that would float
+    // the window again).
     SESSIONS.with_borrow(|s| {
         let p = &s[&info.id];
-        if saved.crop.is_some() {
-            p.set_crop(saved.crop)?;
+        if saved.crop.is_some()
+            && let Err(e) = p.set_crop(saved.crop)
+        {
+            log(&format!(
+                "restore {} — {}: crop: {e}",
+                saved.app, saved.title
+            ));
         }
         p.set_frame(saved.frame); // after the crop, which reshapes the window
         p.set_opacity(saved.opacity);
         p.set_click_through(saved.click_through);
         p.set_fade(saved.fade);
-        if saved.bubble {
-            p.set_bubble(true)?;
+        if saved.bubble
+            && let Err(e) = p.set_bubble(true)
+        {
+            log(&format!(
+                "restore {} — {}: bubble: {e}",
+                saved.app, saved.title
+            ));
         }
-        Ok(())
-    })
+    });
+    Ok(())
 }
 
 /// The video a `--video` session shows.

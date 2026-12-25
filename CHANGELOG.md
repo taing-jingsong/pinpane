@@ -6,6 +6,15 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Session restore: a window whose saved crop or bubble no longer applies is restored once, not
+  floated again every 5 s; a window closed while its app keeps running is no longer restored
+  (only ones whose app quit, as at logout); a saved position on a display that is no longer
+  connected is ignored, so the window opens centered instead of off-screen.
+- A window picker left alone for 2 minutes is put away, instead of staying on screen and
+  ignoring the choice.
+
 ## [0.9.0] - 2026-12-25
 
 ### Added

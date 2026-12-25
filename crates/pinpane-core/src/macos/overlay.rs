@@ -15,7 +15,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep, NSColor, NSEvent, NSEventModifierFlags,
     NSEventType, NSFloatingWindowLevel, NSFont, NSImage, NSImageView, NSPanel, NSResponder,
-    NSRunningApplication, NSTextField, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSRunningApplication, NSScreen, NSTextField, NSView, NSWindow, NSWindowCollectionBehavior,
     NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
     NSWindowWillCloseNotification,
 };
@@ -770,9 +770,20 @@ impl Panel {
     }
 
     /// Moves and sizes the window (session restore, F19).
+    /// Skipped when `r` is on no screen (a display since unplugged): the window stays reachable.
     pub fn set_frame(&self, r: Rect) {
-        let frame = NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.width, r.height));
-        self.inner.panel.setFrame_display(frame, true);
+        let mtm = MainThreadMarker::from(&*self.inner.panel);
+        let on_screen = NSScreen::screens(mtm).iter().any(|s| {
+            let f = s.frame();
+            r.x < f.origin.x + f.size.width
+                && r.x + r.width > f.origin.x
+                && r.y < f.origin.y + f.size.height
+                && r.y + r.height > f.origin.y
+        });
+        if on_screen {
+            let frame = NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.width, r.height));
+            self.inner.panel.setFrame_display(frame, true);
+        }
     }
 
     pub fn is_click_through(&self) -> bool {

@@ -99,12 +99,17 @@ impl PickObserver {
 /// cleared by `finish` (that would free the observer inside its own method).
 static CURRENT: Mutex<Option<Retained<PickObserver>>> = Mutex::new(None);
 
-/// Shows the system window picker. `on_pick` runs once, on a system queue, when the user picks a
-/// window or cancels. A picker already on screen is cancelled.
-pub fn pick(on_pick: OnPick, own_bundle_id: &str) {
+/// Puts away the picker on screen, if any, reporting a cancel.
+pub fn cancel() {
     if let Some(old) = CURRENT.lock().ok().and_then(|mut c| c.take()) {
         old.finish(Ok(None));
     }
+}
+
+/// Shows the system window picker. `on_pick` runs once, on a system queue, when the user picks a
+/// window or cancels. A picker already on screen is cancelled.
+pub fn pick(on_pick: OnPick, own_bundle_id: &str) {
+    cancel();
     let observer = PickObserver::alloc().set_ivars(Mutex::new(Some(on_pick)));
     let observer: Retained<PickObserver> = unsafe { msg_send![super(observer), init] };
     unsafe {
