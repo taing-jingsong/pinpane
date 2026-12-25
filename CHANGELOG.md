@@ -10,6 +10,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 - App icon (a window with a pin), shown in System Settings, permission prompts, Login Items and
   Finder. `scripts/make-icon.sh` redraws `assets/Pinpane.icns`.
+- `scripts/bundle-macos.sh --release`: optimized, signed app zipped to
+  `target/Pinpane-<version>.zip` (not notarized), with download instructions in the README.
 
 ## [0.9.1] - 2026-12-25
 

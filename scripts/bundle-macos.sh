@@ -2,9 +2,11 @@
 # Build the pinpane CLI, wrap it in target/Pinpane.app and sign it with a stable identity,
 # so macOS keeps Screen Recording permission across rebuilds (plan §8.5, spike E6).
 #
-# Usage:  scripts/bundle-macos.sh [--run [ARGS...]]
-#   --run   also launch the app with ARGS and print its output
-#           e.g. scripts/bundle-macos.sh --run open --window-id 12345
+# Usage:  scripts/bundle-macos.sh [--run [ARGS...] | --release]
+#   --run      also launch the app with ARGS and print its output
+#              e.g. scripts/bundle-macos.sh --run open --window-id 12345
+#   --release  optimized build in target/macos-release/, zipped to target/Pinpane-<version>.zip
+#              (not notarized: other Macs block it until allowed, see docs/development.md)
 # Env:    PINPANE_SIGN_IDENTITY  signing identity name (default: "Pinpane Dev")
 set -euo pipefail
 
@@ -12,18 +14,24 @@ cd "$(dirname "$0")/.."
 IDENTITY="${PINPANE_SIGN_IDENTITY:-Pinpane Dev}" # falls back to Apple Development, see below
 APP=target/macos/Pinpane.app
 BIN=pinpane
+VERSION=0.9.1
+PROFILE=debug
+if [[ "${1:-}" == "--release" ]]; then
+    APP=target/macos-release/Pinpane.app # not the dev app: a running daemon uses that one
+    PROFILE=release
+fi
 # Not inside the repo: ~/Documents etc. are protected folders, and macOS refuses to launch
 # Pinpane with output there unless it has that permission too (error -10810).
 LOG="${TMPDIR:-/tmp/}pinpane.log"
 
-cargo build --bin "$BIN"
+cargo build --bin "$BIN" $([[ $PROFILE == release ]] && echo --release)
 
 # Update in place: deleting and recreating the bundle makes LaunchServices refuse to open it (error -10810).
 mkdir -p "$APP/Contents/MacOS"
 # New files, not overwrites (macOS caches signatures per file); also drops renamed leftovers,
 # which would make the bundle signature invalid.
 rm -f "$APP/Contents/MacOS/"*
-cp "target/debug/$BIN" "$APP/Contents/MacOS/$BIN"
+cp "target/$PROFILE/$BIN" "$APP/Contents/MacOS/$BIN"
 mkdir -p "$APP/Contents/Resources"
 cp assets/Pinpane.icns "$APP/Contents/Resources/Pinpane.icns" # drawn by scripts/make-icon.sh
 
@@ -38,7 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleExecutable</key>          <string>$BIN</string>
     <key>CFBundleIconFile</key>            <string>Pinpane</string>
     <key>CFBundlePackageType</key>         <string>APPL</string>
-    <key>CFBundleShortVersionString</key>  <string>0.9.1</string>
+    <key>CFBundleShortVersionString</key>  <string>$VERSION</string>
     <key>CFBundleVersion</key>             <string>1</string>
     <key>LSMinimumSystemVersion</key>      <string>14.0</string>
     <key>LSUIElement</key>                 <true/>
@@ -65,6 +73,13 @@ else
     echo "         See docs/development.md → Signing identity." >&2
 fi
 echo "Built $APP"
+
+if [[ $PROFILE == release ]]; then
+    ZIP="target/Pinpane-$VERSION.zip"
+    rm -f "$ZIP"
+    ditto -c -k --keepParent "$APP" "$ZIP" # ditto keeps the signature intact; zip may not
+    echo "Wrote $ZIP"
+fi
 
 if [[ "${1:-}" == "--run" ]]; then
     shift

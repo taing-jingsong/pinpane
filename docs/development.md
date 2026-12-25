@@ -76,6 +76,16 @@ mkdir -p ~/.zfunc && pinpane completions zsh > ~/.zfunc/_pinpane
 
 Open a new terminal (or `exec zsh`). Re-run the first line after commands or options change.
 
+## Release build
+
+`scripts/bundle-macos.sh --release` builds the optimized app in `target/macos-release/` (about
+3 MB instead of 13) and zips it to `target/Pinpane-<version>.zip` with `ditto`, which keeps the
+signature intact. Bump `VERSION` in the script with the crates' version.
+
+The zip is signed with your development certificate but not notarized (that needs a paid Apple
+Developer ID), so Gatekeeper rejects a downloaded copy until the user allows it; the README's
+"Install (download)" says how.
+
 ## Checks before a commit
 
 ```bash

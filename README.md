@@ -4,6 +4,16 @@ Pin a live view of any window, video or screen region on top of your desktop, li
 
 > **Status: preview (v0.9), macOS 14+ only.** Windows is planned. See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the plan.
 
+## Install (download)
+
+Pinpane isn't notarized by Apple yet, so macOS blocks a downloaded copy at first:
+
+1. Unzip `Pinpane-<version>.zip` and move `Pinpane.app` to `/Applications`.
+2. Allow it once: `xattr -dr com.apple.quarantine /Applications/Pinpane.app`, or try to open it,
+   then click **Open Anyway** in System Settings → Privacy & Security.
+3. Link the command: `ln -sf /Applications/Pinpane.app/Contents/MacOS/pinpane ~/.local/bin/pinpane`,
+   then run `pinpane doctor`.
+
 ## Install (from source)
 
 ```bash
