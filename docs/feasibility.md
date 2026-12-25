@@ -5,7 +5,7 @@ Results of the spikes in plan §21. Record the macOS version, the machine, and w
 | # | Spike | Status | Result |
 |---|---|---|---|
 | E1 | SCK window capture at 30 FPS | ✅ **Pass** (covered on the visible desktop: Chromium stalls, native apps fine) | See below |
-| E2 | Minimized / other Space / fullscreen source | Not started | |
+| E2 | Minimized / other Space / fullscreen source | ✅ **Pass** (resize gap fixed; fullscreen itself not run) | See below |
 | E3 | IOSurface → CALayer display | ✅ **Pass** | See below |
 | E4 | NSPanel on top across Spaces, no focus steal | ✅ **Pass** | See below |
 | E5 | Input forwarding | ❌ **Fail for mouse**, ✅ keys work | See below |
@@ -307,3 +307,31 @@ Environment: macOS 26.5.2, 2026-12-25. Command: `pinpane debug pick-capture <sec
 3. Not tested: whether that filter survives the window being closed and reopened, or the daemon
    restarting (each pick gives a new filter; it can't be stored); a picked window's title and
    bounds without permission; macOS's "is sharing your screen" indicator while capturing.
+
+## E2: minimized, other-desktop and resized source
+
+Environment: macOS 26.5.2, 2026-12-25. Source: QuickTime Player looping a 1280×720 test clip
+(`ffmpeg testsrc2`, `$TMPDIR/pinpane-e2`), window 640×360 pt on another desktop. Command:
+`scripts/bundle-macos.sh --run debug capture <ID> <secs>`, with a floating window open on the same
+source; minimize and resize by AppleScript.
+
+| Source | Capture | Floating window |
+|---|---|---|
+| On another desktop | ~30 FPS (also E1) | ✅ |
+| Minimized | 0 callbacks: frozen on the last frame | ✅ stays open (closed-window check: app still has the window) |
+| Restored | back to ~30 FPS after a few slow seconds | ✅ |
+| Grown to 1800×1012 pt | ✅ 30 FPS, but still **1280×720 px**: the size when capture started | Keeps the old aspect ratio and pixel size |
+
+**Conclusions:**
+1. Minimizing pauses the picture by itself (no frames arrive) and the session survives; no extra
+   pause logic is needed. (One floating window closed during an early run: the user had closed
+   it; not seen again in three tries.)
+2. Pinpane never updates the capture size when the source changes size (plan §8 "handle
+   source window resizing" was not built): a grown source was shown at its old pixel size, a
+   shrunk one stretched. **Fixed:** the once-a-second check compares the source's size and, in
+   whole-window mode, recaptures at the new size and reshapes the floating window (keeping its
+   longer side). Test: source 640×360 → 1800×600 → 400×400 gave a 480×270 → 480×160 → 480×480
+   floating window. Crops (manual, `--video`) keep their rectangle.
+3. Fullscreen = the window resized onto its own desktop; both parts measured above. Not run
+   for real because entering fullscreen by script switches the user's screen to that desktop.
+4. `pinpane debug ax <ID> has` prints what the closed-window check sees.

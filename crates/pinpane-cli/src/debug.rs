@@ -140,6 +140,15 @@ pub fn poke(args: &[String]) -> Result<(), pinpane_core::Error> {
 /// Spike E8: one Accessibility action on a window, with the frontmost app before and after.
 pub fn ax(id: u64, action: &str, fx: f64, fy: f64) -> Result<(), pinpane_core::Error> {
     use pinpane_core::macos::{ax, input};
+    if action == "has" {
+        // What the closed-window check sees (overlay `source_gone`).
+        let mut window = pinpane_core::macos::window_info(pinpane_core::WindowId(id))?;
+        let bounds = pinpane_core::macos::window_bounds(window.id)?;
+        println!("window server bounds: {bounds:?}");
+        window.bounds = bounds.unwrap_or(window.bounds);
+        println!("app has the window: {:?}", ax::has_window(&window));
+        return Ok(());
+    }
     let action = match action {
         "raise" => ax::Ax::Raise,
         "hit" => ax::Ax::Hit { fx, fy },
@@ -147,7 +156,7 @@ pub fn ax(id: u64, action: &str, fx: f64, fy: f64) -> Result<(), pinpane_core::E
         "scroll" => ax::Ax::Scroll { fx, fy },
         _ => {
             return Err(pinpane_core::Error::Platform(
-                "usage: pinpane debug ax <ID> raise | hit|press|scroll [FX FY]".into(),
+                "usage: pinpane debug ax <ID> raise | has | hit|press|scroll [FX FY]".into(),
             ));
         }
     };

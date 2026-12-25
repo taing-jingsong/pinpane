@@ -316,6 +316,8 @@ struct Inner {
     bubbled: Cell<bool>,
     on_close: OnClose,
     crop: Cell<Option<Rect>>,
+    /// The source window's size the whole-window capture was set up for, in points.
+    size: Cell<(f64, f64)>,
     /// When the last scroll event came, to tell gestures apart.
     last_scroll: Cell<Option<Instant>>,
     ax_worker: mpsc::Sender<AxMsg>,
@@ -339,6 +341,37 @@ struct MediaBar {
 }
 
 impl Inner {
+    /// See `Panel::set_crop`.
+    fn set_crop(&self, crop: Option<Rect>) -> Result<(), Error> {
+        let (w, h) = self.capture.set_crop(crop)?;
+        self.crop.set(crop);
+        if crop.is_none() {
+            self.size.set((w, h));
+        }
+        let panel = &self.panel;
+        let now = panel.contentRectForFrameRect(panel.frame()).size;
+        let side = now.width.max(now.height);
+        let (fw, fh) = crate::geometry::fit(w, h, side, side);
+        panel.setContentAspectRatio(NSSize::new(w, h));
+        panel.setContentSize(NSSize::new(fw, fh));
+        Ok(())
+    }
+
+    /// Whole-window capture: when the source changes size (resized, fullscreen), capture it at
+    /// its new size and take its shape (spike E2).
+    fn follow_size(&self) {
+        if self.bubbled.get() || self.crop.get().is_some() {
+            return;
+        }
+        let Ok(Some(b)) = super::window_bounds(self.source.id) else {
+            return;
+        };
+        let (w, h) = self.size.get();
+        if (b.width - w).abs() > 1.0 || (b.height - h).abs() > 1.0 {
+            let _ = self.set_crop(None); // retried next second if it fails
+        }
+    }
+
     fn set_bubble(&self, on: bool) -> Result<(), Error> {
         if on == self.bubbled.get() {
             return Ok(());
@@ -487,15 +520,7 @@ impl Panel {
     /// Shows only `crop` of the source window (points from its top-left corner), or all of it
     /// with `None`. The window takes the new shape and keeps its longer side.
     pub fn set_crop(&self, crop: Option<Rect>) -> Result<(), Error> {
-        let (w, h) = self.inner.capture.set_crop(crop)?;
-        self.inner.crop.set(crop);
-        let panel = &self.inner.panel;
-        let now = panel.contentRectForFrameRect(panel.frame()).size;
-        let side = now.width.max(now.height);
-        let (fw, fh) = crate::geometry::fit(w, h, side, side);
-        panel.setContentAspectRatio(NSSize::new(w, h));
-        panel.setContentSize(NSSize::new(fw, fh));
-        Ok(())
+        self.inner.set_crop(crop)
     }
 
     /// Adds a media bar along the bottom, shown while the pointer is over the window.
@@ -778,6 +803,7 @@ pub fn open_panel(
         bubbled: Cell::new(false),
         on_close,
         crop: Cell::new(None),
+        size: Cell::new((source.bounds.width, source.bounds.height)),
         last_scroll: Cell::new(None),
         ax_worker: ax_thread(id),
         source: source.clone(),
@@ -798,6 +824,9 @@ pub fn open_panel(
             0
         };
         inner.gone.set(gone);
+        if gone == 0 {
+            inner.follow_size();
+        }
         if gone >= 2 {
             unsafe { timer.as_ref() }.invalidate();
             (inner.on_close)(Some(Error::WindowClosed));

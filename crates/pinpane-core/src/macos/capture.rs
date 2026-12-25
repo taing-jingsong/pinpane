@@ -234,6 +234,9 @@ pub fn start(
     layer: Option<Retained<CALayer>>,
     on_stop: Option<OnStop>,
 ) -> Result<Capture, Error> {
+    // ScreenCaptureKit asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists.
+    // NSApplication creates it in the app; in `debug` commands any CoreGraphics display call does.
+    unsafe { super::CGMainDisplayID() };
     let found = find_window(window)?;
     let filter = unsafe {
         SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &found)
@@ -268,9 +271,6 @@ fn start_filter(
             scheduled: AtomicBool::new(false),
         })
     });
-    // SCStream asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists. NSApplication
-    // creates it in a full app; until spike E3 adds one, any CoreGraphics display call does.
-    unsafe { super::CGMainDisplayID() };
     unsafe {
         let scale = f64::from(filter.pointPixelScale());
         let rect = filter.contentRect();

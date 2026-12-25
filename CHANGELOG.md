@@ -6,6 +6,11 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A floating window follows its source's size: after the source is resized or goes fullscreen,
+  it shows the new size sharply and takes the new shape (it kept the old size before).
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
