@@ -6,6 +6,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Added
 
 - Fade on hover: a floating window turns almost transparent while the pointer is over it, to
@@ -226,7 +228,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/OWNER/pinpane/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/OWNER/pinpane/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/OWNER/pinpane/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/OWNER/pinpane/compare/v0.6.0...v0.7.0
