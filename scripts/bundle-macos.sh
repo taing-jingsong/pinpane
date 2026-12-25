@@ -24,6 +24,8 @@ mkdir -p "$APP/Contents/MacOS"
 # which would make the bundle signature invalid.
 rm -f "$APP/Contents/MacOS/"*
 cp "target/debug/$BIN" "$APP/Contents/MacOS/$BIN"
+mkdir -p "$APP/Contents/Resources"
+cp assets/Pinpane.icns "$APP/Contents/Resources/Pinpane.icns" # drawn by scripts/make-icon.sh
 
 # LSUIElement: no Dock icon. The bundle ID is what macOS attaches the permission to: never change it.
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -34,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key>          <string>dev.pinpane.app</string>
     <key>CFBundleName</key>                <string>Pinpane</string>
     <key>CFBundleExecutable</key>          <string>$BIN</string>
+    <key>CFBundleIconFile</key>            <string>Pinpane</string>
     <key>CFBundlePackageType</key>         <string>APPL</string>
     <key>CFBundleShortVersionString</key>  <string>0.9.1</string>
     <key>CFBundleVersion</key>             <string>1</string>
