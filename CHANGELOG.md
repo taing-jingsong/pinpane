@@ -13,6 +13,10 @@ All notable changes to Pinpane are listed here. The format follows
   win. `pinpane config` shows the file and the settings in effect; `pinpane doctor` checks it.
 - Right-click (or ⌃-click) a floating window for its menu: media controls on video windows,
   opacity, click-through, bubble, close. The same menu as the window's entry in the menu bar.
+- Session restore: with `restore = true` under `[general]` in the config, the floating windows
+  open when Pinpane stopped (quit, `pinpane stop`, logout) come back at the next start, in the
+  same place, found by app and title. Video windows are not restored.
+- `pinpane login on|off` starts Pinpane when you log in.
 
 ## [0.7.1] - 2026-12-25
 

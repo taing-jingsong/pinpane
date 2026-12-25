@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 /// Shown by `pinpane config` when there is no file.
 pub const EXAMPLE: &str = "\
+[general]
+restore = false  # reopen the floating windows that were open when Pinpane stopped
+
 [window]
 width = 480      # maximum initial size of a new floating window, in points (at least 50)
 height = 480
@@ -20,8 +23,15 @@ pip = true       # Float Video uses Picture in Picture (false: crop, like --no-p
 #[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub general: General,
     pub window: Window,
     pub video: Video,
+}
+
+#[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    pub restore: bool,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -90,6 +100,12 @@ mod tests {
     fn parses_and_checks() {
         assert_eq!(parse("").unwrap(), Config::default());
         assert_eq!(parse(EXAMPLE).unwrap(), Config::default());
+        assert!(
+            parse("[general]\nrestore = true\n")
+                .unwrap()
+                .general
+                .restore
+        );
         let c = parse("[window]\nwidth = 300\n[video]\npip = false\n").unwrap();
         assert_eq!(
             (c.window.width, c.window.height, c.video.pip),

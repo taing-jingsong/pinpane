@@ -44,6 +44,9 @@ and panics. It starts afresh once it passes 1 MB. (`$TMPDIR/pinpane.log` is the 
 Optional file `~/Library/Application Support/Pinpane/config.toml`; `pinpane config` prints its path, the settings in effect, or an example when it doesn't exist:
 
 ```toml
+[general]
+restore = false  # reopen the floating windows that were open when Pinpane stopped
+
 [window]
 width = 480      # maximum initial size of a new floating window, in points (at least 50)
 height = 480
@@ -54,6 +57,12 @@ pip = true       # Float Video uses Picture in Picture (false: crop, like --no-p
 ```
 
 The background process reads it at every open, so edits apply right away. Flags (`--width`, `--height`, `--opacity`, `--no-pip`) win. A mistake in the file (unknown key, value out of range, broken TOML) makes opening fail with the file's line; `pinpane doctor` flags it.
+
+## Session restore and login
+
+`pinpane login on` adds `~/Library/LaunchAgents/dev.pinpane.login.plist`, which starts the background process at login through `/usr/bin/open` (so permissions stay Pinpane's); `pinpane login off` removes it.
+
+The background process keeps the open floating windows in `~/Library/Application Support/Pinpane/sessions.json` (rewritten within 2 s of a change). Closing a window removes it; quitting, `pinpane stop`, logout, or the source app quitting first keep it. With `restore = true`, the next start reopens each window whose app and title match (or the app's only window), retrying every 5 s for 2 minutes; the log says what was restored or skipped. Video windows aren't saved.
 
 ## Tab completion
 

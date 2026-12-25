@@ -12,6 +12,8 @@ mod debug;
 #[cfg(target_os = "macos")]
 mod ipc;
 #[cfg(target_os = "macos")]
+mod restore;
+#[cfg(target_os = "macos")]
 mod tui;
 #[cfg(target_os = "macos")]
 mod video;
@@ -80,6 +82,12 @@ enum Command {
     Doctor,
     /// Show the config file's path and the settings in effect
     Config,
+    /// Start Pinpane when you log in: on or off (with `restore = true` in the config, your
+    /// floating windows come back too)
+    Login {
+        #[arg(value_name = "on|off", value_parser = on_off(), action = clap::ArgAction::Set)]
+        on: bool,
+    },
     /// Start the background process (other commands start it when needed)
     Start,
     /// Stop the background process and close every floating window
@@ -409,6 +417,7 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Doctor => doctor(),
+        Command::Login { on } => login(on),
         Command::Config => {
             let path = config::path();
             if !path.exists() {
@@ -620,6 +629,16 @@ fn doctor() -> Result<(), Error> {
         Err(_) => "ERROR: run `pinpane config` for details".to_string(),
     };
     println!("config            {} ({state})", path.display());
+    let restore = config::load().is_ok_and(|c| c.general.restore);
+    println!(
+        "login             {}; restore floating windows: {}",
+        if login_path().exists() {
+            "starts at login"
+        } else {
+            "off (pinpane login on)"
+        },
+        if restore { "on" } else { "off" }
+    );
     println!(
         "[{}] Screen Recording  required: System Settings → Privacy & Security → Screen & System Audio Recording",
         mark(r.screen_recording)
@@ -653,6 +672,70 @@ fn doctor() -> Result<(), Error> {
     } else {
         Err(Error::PermissionDenied)
     }
+}
+
+/// The LaunchAgent that starts Pinpane at login.
+#[cfg(target_os = "macos")]
+fn login_path() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    std::path::PathBuf::from(home).join("Library/LaunchAgents/dev.pinpane.login.plist")
+}
+
+/// `pinpane login on|off`: starts the background process at login the way the CLI does, through
+/// LaunchServices, so the permissions stay Pinpane's.
+#[cfg(target_os = "macos")]
+fn login(on: bool) -> Result<(), Error> {
+    let path = login_path();
+    let io = |e: std::io::Error| Error::Platform(format!("{}: {e}", path.display()));
+    if !on {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
+        }
+        println!("Pinpane won't start at login.");
+        return Ok(());
+    }
+    let bundle = ipc::bundle_path().ok_or_else(|| {
+        Error::Platform(
+            "run this from inside Pinpane.app (target/macos/Pinpane.app/Contents/MacOS/pinpane)"
+                .into(),
+        )
+    })?;
+    let bundle = bundle.display().to_string();
+    let bundle = bundle
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.pinpane.login</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/open</string>
+        <string>-g</string>
+        <string>{bundle}</string>
+        <string>--args</string>
+        <string>daemon</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
+"#
+    );
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    std::fs::write(&path, plist).map_err(io)?;
+    println!("Pinpane starts at login ({}).", path.display());
+    println!("To reopen your floating windows too, add to the config (`pinpane config`):");
+    println!("  [general]\n  restore = true");
+    Ok(())
 }
 
 /// Chromium switch that keeps a hidden window drawing; without it videos freeze (spike E10).

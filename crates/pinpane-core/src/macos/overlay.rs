@@ -691,6 +691,27 @@ impl Panel {
         self.inner.panel.alphaValue()
     }
 
+    pub fn crop(&self) -> Option<Rect> {
+        self.inner.crop.get()
+    }
+
+    /// The window's frame in screen points (AppKit's: origin at the bottom left).
+    pub fn frame(&self) -> Rect {
+        let f = self.inner.panel.frame();
+        Rect {
+            x: f.origin.x,
+            y: f.origin.y,
+            width: f.size.width,
+            height: f.size.height,
+        }
+    }
+
+    /// Moves and sizes the window (session restore, F19).
+    pub fn set_frame(&self, r: Rect) {
+        let frame = NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.width, r.height));
+        self.inner.panel.setFrame_display(frame, true);
+    }
+
     pub fn is_click_through(&self) -> bool {
         self.inner.panel.ignoresMouseEvents()
     }

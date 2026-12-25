@@ -5,20 +5,23 @@
 //! Sessions (floating windows) are only touched on the main thread, through `on_main`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
+use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBeep};
+use objc2_foundation::NSTimer;
 use pinpane_core::macos::hotkeys::{self, Hotkey};
 use pinpane_core::macos::menubar::Entry;
 use pinpane_core::macos::overlay::MediaButton;
@@ -29,11 +32,19 @@ use serde_json::{Value, json};
 use crate::ipc::{
     self, Command, Crop, DoctorReport, MAX_LINE, Request, Response, SessionInfo, Target, VERSION,
 };
-use crate::video;
+use crate::{restore, video};
 
 thread_local! {
     /// Main thread only. Dropping a Panel closes its floating window.
     static SESSIONS: RefCell<BTreeMap<u32, overlay::Panel>> = RefCell::default();
+    /// Main thread only (F19): the floating windows `sessions.json` keeps. A session whose source
+    /// closed stays (at logout apps may quit before Pinpane); one the user closed goes.
+    static SAVED: RefCell<BTreeMap<u32, restore::Saved>> = RefCell::default();
+    static SOURCE_GONE: RefCell<BTreeSet<u32>> = RefCell::default();
+    /// Saved windows not found yet: looked for during the first 2 minutes.
+    static PENDING: RefCell<Vec<restore::Saved>> = RefCell::default();
+    /// What `sessions.json` holds now.
+    static WRITTEN: RefCell<Option<Vec<restore::Saved>>> = const { RefCell::new(None) };
 }
 static NEXT_SESSION: AtomicU32 = AtomicU32::new(1);
 /// One line per hotkey from `hotkeys::register`, for `pinpane doctor`.
@@ -108,6 +119,13 @@ pub fn run() -> Result<(), Error> {
         ],
     );
     let _ = HOTKEY_STATUS.set(hotkey_status);
+    if crate::config::load().is_ok_and(|c| c.general.restore) {
+        PENDING.set(restore::load());
+        std::thread::spawn(restore_pending);
+    }
+    let save = RcBlock::new(|_: NonNull<NSTimer>| save_sessions());
+    let _save_timer =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(2.0, true, &save) };
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || serve(stream));
@@ -588,8 +606,12 @@ fn open(
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
     // because this can run inside the window's close notification.
-    let on_close: overlay::OnClose = Arc::new(move |_| {
+    let on_close: overlay::OnClose = Arc::new(move |err| {
+        let source_gone = err.is_some();
         DispatchQueue::main().exec_async(move || {
+            if source_gone {
+                SOURCE_GONE.with_borrow_mut(|g| g.insert(session));
+            }
             let panel = SESSIONS.with_borrow_mut(|s| s.remove(&session));
             drop(panel);
         });
@@ -611,6 +633,103 @@ fn open(
         bubble: false,
         video: false,
         click_through: false,
+    })
+}
+
+/// Main thread, every 2 s: writes `sessions.json` when the floating windows changed (F19).
+fn save_sessions() {
+    let list = SESSIONS.with_borrow(|s| {
+        SAVED.with_borrow_mut(|saved| {
+            let gone = SOURCE_GONE.with_borrow(|g| g.clone());
+            saved.retain(|id, _| s.contains_key(id) || gone.contains(id));
+            // Video windows need Picture in Picture started again: not restored.
+            for (&id, p) in s.iter().filter(|(_, p)| !p.has_media()) {
+                let saved_window = restore::Saved {
+                    app: p.source.app_name.clone(),
+                    title: p.source.title.clone(),
+                    frame: p.frame(),
+                    opacity: p.opacity(),
+                    click_through: p.is_click_through(),
+                    crop: p.crop(),
+                    bubble: p.is_bubble(),
+                };
+                saved.insert(id, saved_window);
+            }
+            // A window floated again replaces its entry from before its source closed.
+            let live: Vec<(String, String)> = s
+                .values()
+                .map(|p| (p.source.app_name.clone(), p.source.title.clone()))
+                .collect();
+            saved.retain(|id, w| {
+                s.contains_key(id) || !live.contains(&(w.app.clone(), w.title.clone()))
+            });
+            let pending = PENDING.with_borrow(|p| p.clone());
+            saved.values().cloned().chain(pending).collect::<Vec<_>>()
+        })
+    });
+    if WRITTEN.with_borrow(|w| w.as_ref() != Some(&list)) {
+        match restore::save(&list) {
+            Ok(()) => WRITTEN.set(Some(list)),
+            Err(e) => log(&format!("cannot save {}: {e}", restore::path().display())),
+        }
+    }
+}
+
+/// Reopens the saved windows. After login, apps start late: looks again every 5 s for 2 minutes.
+fn restore_pending() {
+    for _ in 0..24 {
+        if on_main(|| PENDING.with_borrow(|p| p.is_empty())) {
+            return;
+        }
+        if let Ok(windows) = macos::list_windows(true) {
+            on_main(move || restore_found(&windows));
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    on_main(|| {
+        for s in PENDING.take() {
+            log(&format!(
+                "not restored (no matching window, or it couldn't be floated): {} — {}",
+                s.app, s.title
+            ));
+        }
+    });
+}
+
+/// Main thread: reopens the pending windows found in `windows`.
+fn restore_found(windows: &[WindowInfo]) {
+    let mut taken: Vec<WindowId> =
+        SESSIONS.with_borrow(|s| s.values().map(|p| p.source.id).collect());
+    let mut left = vec![];
+    for saved in PENDING.take() {
+        let reopened = restore::find(&saved, windows, &taken).map(|id| (id, reopen(id, &saved)));
+        match reopened {
+            Some((id, Ok(()))) => {
+                log(&format!("restored {} — {}", saved.app, saved.title));
+                taken.push(id);
+            }
+            _ => left.push(saved),
+        }
+    }
+    PENDING.set(left);
+}
+
+/// Main thread: floats `id` as `saved` was.
+fn reopen(id: WindowId, saved: &restore::Saved) -> Result<(), Error> {
+    let config = crate::config::load()?;
+    let info = open(id, None, &config.window)?;
+    SESSIONS.with_borrow(|s| {
+        let p = &s[&info.id];
+        if saved.crop.is_some() {
+            p.set_crop(saved.crop)?;
+        }
+        p.set_frame(saved.frame); // after the crop, which reshapes the window
+        p.set_opacity(saved.opacity);
+        p.set_click_through(saved.click_through);
+        if saved.bubble {
+            p.set_bubble(true)?;
+        }
+        Ok(())
     })
 }
 
