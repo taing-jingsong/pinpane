@@ -234,6 +234,31 @@ pub fn start(
     layer: Option<Retained<CALayer>>,
     on_stop: Option<OnStop>,
 ) -> Result<Capture, Error> {
+    let found = find_window(window)?;
+    let filter = unsafe {
+        SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &found)
+    };
+    start_filter(window, &filter, fps, layer, on_stop)
+}
+
+/// Like `start`, for a window picked in the system picker: through the picker's filter, so
+/// without the window lookup that needs Screen Recording permission (spike E7).
+pub fn start_picked(
+    picked: &super::picker::Picked,
+    fps: u32,
+    layer: Option<Retained<CALayer>>,
+    on_stop: Option<OnStop>,
+) -> Result<Capture, Error> {
+    start_filter(picked.info.id, &picked.filter, fps, layer, on_stop)
+}
+
+fn start_filter(
+    id: WindowId,
+    filter: &SCContentFilter,
+    fps: u32,
+    layer: Option<Retained<CALayer>>,
+    on_stop: Option<OnStop>,
+) -> Result<Capture, Error> {
     let display = layer.map(|layer| {
         let mtm = MainThreadMarker::new()
             .expect("capture::start with a layer must run on the main thread");
@@ -243,30 +268,6 @@ pub fn start(
             scheduled: AtomicBool::new(false),
         })
     });
-    let found = find_window(window)?;
-    let filter = unsafe {
-        SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &found)
-    };
-    start_filter(window, &filter, fps, display, on_stop)
-}
-
-/// Spike E7: starts capturing through a filter the system window picker returned, skipping the
-/// window lookup that needs Screen Recording permission.
-pub fn start_picked(
-    window: WindowId,
-    filter: &SCContentFilter,
-    fps: u32,
-) -> Result<Capture, Error> {
-    start_filter(window, filter, fps, None, None)
-}
-
-fn start_filter(
-    id: WindowId,
-    filter: &SCContentFilter,
-    fps: u32,
-    display: Option<Arc<Display>>,
-    on_stop: Option<OnStop>,
-) -> Result<Capture, Error> {
     // SCStream asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists. NSApplication
     // creates it in a full app; until spike E3 adds one, any CoreGraphics display call does.
     unsafe { super::CGMainDisplayID() };

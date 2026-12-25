@@ -666,16 +666,21 @@ impl Panel {
 }
 
 /// Opens a floating window showing `id`, sized to fit in `max_width`×`max_height` points.
-/// Must run on the main thread of an app whose event loop runs (or will run).
+/// Must run on the main thread of an app whose event loop runs (or will run). A `picked` window
+/// (then `id` is its ID) is shown without Screen Recording permission.
 pub fn open_panel(
     id: WindowId,
+    picked: Option<&super::picker::Picked>,
     max_width: f64,
     max_height: f64,
     on_close: OnClose,
 ) -> Result<Panel, Error> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| Error::Platform("open_panel must run on the main thread".into()))?;
-    let source = super::window_info(id)?;
+    let source = match picked {
+        Some(p) => p.info.clone(),
+        None => super::window_info(id)?,
+    };
 
     let (w, h) = (source.bounds.width, source.bounds.height);
     let (fw, fh) = crate::geometry::fit(w, h, max_width, max_height);
@@ -697,10 +702,11 @@ pub fn open_panel(
             styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
     };
     unsafe { panel.setReleasedWhenClosed(false) }; // Rust owns it
-    panel.setTitle(&NSString::from_str(&format!(
-        "{} — {}",
-        source.app_name, source.title
-    )));
+    // Without Screen Recording permission macOS hides titles.
+    panel.setTitle(&NSString::from_str(&match source.title.as_str() {
+        "" => source.app_name.clone(),
+        title => format!("{} — {title}", source.app_name),
+    }));
     panel.setLevel(NSFloatingWindowLevel);
     panel.setFloatingPanel(true);
     panel.setHidesOnDeactivate(false);
@@ -729,7 +735,10 @@ pub fn open_panel(
         let stopped = stopped.clone();
         DispatchQueue::main().exec_async(move || stopped(Some(err)));
     });
-    let capture = capture::start(id, 30, Some(layer), Some(on_stop))?;
+    let capture = match picked {
+        Some(p) => capture::start_picked(p, 30, Some(layer), Some(on_stop))?,
+        None => capture::start(id, 30, Some(layer), Some(on_stop))?,
+    };
     panel.orderFrontRegardless();
     let (bubble, bubble_view) = make_bubble(mtm, source.process_id as i32);
 

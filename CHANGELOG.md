@@ -11,6 +11,9 @@ All notable changes to Pinpane are listed here. The format follows
 - The background process logs to `$TMPDIR/pinpane-daemon.log` (start, stop, failed commands,
   video windows that lose their page, crashes); `pinpane doctor` shows the path. It starts afresh
   past 1 MB.
+- A window chosen with `pinpane open --pick` or the menu bar's Pick a Window… floats without
+  Screen Recording permission (captured through the macOS picker). Everything else still needs
+  it; `pinpane doctor` says so when it's missing.
 
 ## [0.6.0] - 2026-12-24
 

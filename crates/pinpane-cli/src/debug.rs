@@ -37,13 +37,11 @@ pub fn pick_capture(secs: u64) -> Result<(), pinpane_core::Error> {
         }
         NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.1));
     };
-    let id = picked?.ok_or_else(|| pinpane_core::Error::Platform("no window picked".into()))?;
-    let filter = picker::take_last_filter()
-        .ok_or_else(|| pinpane_core::Error::Platform("the picker kept no filter".into()))?;
-    let cap = capture::start_picked(id, &filter, 30)?;
+    let picked = picked?.ok_or_else(|| pinpane_core::Error::Platform("no window picked".into()))?;
+    let cap = capture::start_picked(&picked, 30, None, None)?;
     println!(
-        "capturing picked window {} for {secs} s at max 30 FPS",
-        id.0
+        "capturing picked window {} ({}) for {secs} s at max 30 FPS",
+        picked.info.id.0, picked.info.app_name
     );
     report(&cap, secs);
     Ok(())

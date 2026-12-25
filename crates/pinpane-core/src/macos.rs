@@ -171,7 +171,7 @@ pub(crate) fn to_error(err: Option<&NSError>) -> Error {
     }
 }
 
-fn to_info(w: &SCWindow, own_pid: u32) -> Option<WindowInfo> {
+pub(crate) fn to_info(w: &SCWindow, own_pid: u32) -> Option<WindowInfo> {
     unsafe {
         let app = w.owningApplication()?;
         let pid = u32::try_from(app.processID()).ok()?;

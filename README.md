@@ -15,7 +15,7 @@ pinpane doctor                                # checks permissions
 
 Link the binary, don't copy it: it must stay inside `Pinpane.app`, so macOS gives the permissions to Pinpane. If `pinpane` is not found, add `~/.local/bin` to your PATH (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc`). Rebuilding with the script updates the linked app in place.
 
-The first run asks for Screen Recording permission for **Pinpane**. Signing setup and troubleshooting: [docs/development.md](docs/development.md).
+The first run asks for Screen Recording permission for **Pinpane**. Without it, `pinpane open --pick` (or the menu bar's Pick a Window…) still floats the window you click. Signing setup and troubleshooting: [docs/development.md](docs/development.md).
 
 ## Use
 

@@ -601,6 +601,11 @@ fn doctor() -> Result<(), Error> {
         "[{}] Screen Recording  required: System Settings → Privacy & Security → Screen & System Audio Recording",
         mark(r.screen_recording)
     );
+    if !r.screen_recording {
+        println!(
+            "                    without it, float a window you pick: `pinpane open --pick` or the menu bar's Pick a Window…"
+        );
+    }
     println!(
         "[{}] Accessibility     optional: double-click a floating window to jump to its source",
         mark(r.accessibility)

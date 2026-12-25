@@ -12,10 +12,20 @@ use objc2_screen_capture_kit::{
     SCContentSharingPickerObserver, SCShareableContentStyle, SCStream,
 };
 
-use crate::{Error, WindowId};
+use crate::{Error, WindowInfo};
+
+/// A window the user picked, with the picker's capture filter: capturing through it needs no
+/// Screen Recording permission (spike E7).
+pub struct Picked {
+    pub info: WindowInfo,
+    pub(crate) filter: Retained<SCContentFilter>,
+}
+// SAFETY: SCContentFilter is an immutable description of what to capture; ScreenCaptureKit
+// hands it across its own queues.
+unsafe impl Send for Picked {}
 
 /// What the picker reports: the window, `Ok(None)` when the user cancelled, or why it failed.
-pub type OnPick = Box<dyn FnOnce(Result<Option<WindowId>, Error>) + Send>;
+pub type OnPick = Box<dyn FnOnce(Result<Option<Picked>, Error>) + Send>;
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and PickObserver does not implement Drop.
@@ -39,15 +49,18 @@ define_class!(
             filter: &SCContentFilter,
             _stream: Option<&SCStream>,
         ) {
-            if let Ok(mut f) = LAST_FILTER.lock() {
-                *f = Some(PickedFilter(filter.retain()));
-            }
             // `includedWindows` is macOS 15.2+: ask before calling it.
             let has: bool = unsafe { msg_send![filter, respondsToSelector: sel!(includedWindows)] };
             let picked = match has {
                 true => unsafe { filter.includedWindows() }
                     .firstObject()
-                    .map(|w| Some(WindowId(unsafe { w.windowID() }.into())))
+                    .and_then(|w| super::to_info(&w, std::process::id()))
+                    .map(|info| {
+                        Some(Picked {
+                            info,
+                            filter: filter.retain(),
+                        })
+                    })
                     .ok_or_else(|| Error::Platform("the picker returned no window".into())),
                 false => Err(Error::Platform(
                     "picking a window needs macOS 15.2 or later; use `pinpane open <words>`"
@@ -69,7 +82,7 @@ define_class!(
 
 impl PickObserver {
     /// Reports once, and puts the picker away.
-    fn finish(&self, result: Result<Option<WindowId>, Error>) {
+    fn finish(&self, result: Result<Option<Picked>, Error>) {
         let on_pick = self.ivars().lock().ok().and_then(|mut f| f.take());
         let picker = unsafe { SCContentSharingPicker::sharedPicker() };
         unsafe {
@@ -80,19 +93,6 @@ impl PickObserver {
             on_pick(result);
         }
     }
-}
-
-struct PickedFilter(Retained<SCContentFilter>);
-// SAFETY: SCContentFilter is an immutable description of what to capture; ScreenCaptureKit
-// hands it across its own queues.
-unsafe impl Send for PickedFilter {}
-
-/// The filter of the last pick (spike E7).
-static LAST_FILTER: Mutex<Option<PickedFilter>> = Mutex::new(None);
-
-/// Spike E7: the filter of the last picked window, once.
-pub fn take_last_filter() -> Option<Retained<SCContentFilter>> {
-    LAST_FILTER.lock().ok()?.take().map(|f| f.0)
 }
 
 /// The observer of the last picker; the picker holds it weakly. Replaced by the next `pick`, not

@@ -200,7 +200,7 @@ fn close_all() {
 fn float_front() {
     let size = crate::DEFAULT_SIZE;
     if macos::front_window()
-        .and_then(|w| open(w.id, size, size))
+        .and_then(|w| open(w.id, None, size, size))
         .is_err()
     {
         NSBeep();
@@ -348,7 +348,7 @@ fn open_in_background(target: Target, video: bool) {
 const NOT_PICKED: &str = "no window picked";
 
 /// Off the main thread: shows the system window picker and waits for the user's choice.
-fn pick() -> Result<WindowId, Error> {
+fn pick() -> Result<picker::Picked, Error> {
     let (tx, rx) = mpsc::channel();
     on_main(move || {
         let on_pick = Box::new(move |picked| {
@@ -357,7 +357,7 @@ fn pick() -> Result<WindowId, Error> {
         picker::pick(on_pick, "dev.pinpane.app");
     });
     match rx.recv_timeout(Duration::from_secs(120)) {
-        Ok(Ok(Some(id))) => Ok(id),
+        Ok(Ok(Some(picked))) => Ok(picked),
         Ok(Ok(None)) => Err(Error::Platform(NOT_PICKED.into())),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(Error::Platform("no window picked within 2 minutes".into())),
@@ -433,11 +433,14 @@ fn handle(command: Command) -> Result<Value, Error> {
                     "width and height must be at least 50".into(),
                 ));
             }
-            let id = match target {
-                Target::Id(id) => WindowId(id),
-                Target::App(app) => find(&Selector::App(app), first)?,
-                Target::Title(title) => find(&Selector::Title(title), first)?,
-                Target::Pick => pick()?,
+            let (id, picked) = match target {
+                Target::Id(id) => (WindowId(id), None),
+                Target::App(app) => (find(&Selector::App(app), first)?, None),
+                Target::Title(title) => (find(&Selector::Title(title), first)?, None),
+                Target::Pick => {
+                    let picked = pick()?;
+                    (picked.info.id, Some(picked))
+                }
             };
             // Before the window opens, so a page without a video opens nothing. Off the main
             // thread: osascript takes 0.2 s, more on first use.
@@ -448,8 +451,10 @@ fn handle(command: Command) -> Result<Value, Error> {
                 }
                 false => (id, None),
             };
+            // A video window is found again (PiP), so its pick doesn't apply.
+            let picked = picked.filter(|_| video.is_none());
             to_json(on_main(move || {
-                let info = open(id, width, height)?;
+                let info = open(id, picked.as_ref(), width, height)?;
                 let Some(v) = video else {
                     return Ok(info);
                 };
@@ -568,7 +573,12 @@ fn to_json(value: impl serde::Serialize) -> Result<Value, Error> {
 }
 
 /// Main thread: opens a floating window and keeps it as a new session.
-fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
+fn open(
+    id: WindowId,
+    picked: Option<&picker::Picked>,
+    width: f64,
+    height: f64,
+) -> Result<SessionInfo, Error> {
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
     // because this can run inside the window's close notification.
@@ -578,7 +588,7 @@ fn open(id: WindowId, width: f64, height: f64) -> Result<SessionInfo, Error> {
             drop(panel);
         });
     });
-    let panel = overlay::open_panel(id, width, height, on_close)?;
+    let panel = overlay::open_panel(id, picked, width, height, on_close)?;
     let window = panel.source.clone();
     SESSIONS.with_borrow_mut(|s| s.insert(session, panel));
     Ok(SessionInfo {
