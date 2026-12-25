@@ -305,7 +305,7 @@ fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
                         let pressed = source_point(&source, u, v, crop)
                             .and_then(|(w, fx, fy, _)| ax::press(&w, fx, fy));
                         if pressed.is_err() {
-                            DispatchQueue::main().exec_async(|| NSBeep());
+                            DispatchQueue::main().exec_async(NSBeep);
                         }
                     }
                 }
