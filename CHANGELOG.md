@@ -9,6 +9,9 @@ All notable changes to Pinpane are listed here. The format follows
 ### Added
 
 - CI: fmt, clippy and tests on GitHub Actions (macOS) for every push to main and every pull request.
+- Docs: a shorter README, a user guide (`docs/guide.md`), troubleshooting (`docs/troubleshooting.md`)
+  and `CONTRIBUTING.md`.
+- Debug builds started with `PINPANE_SCREENSHOTS=1` show floating windows in screenshots, for the docs.
 
 ## [0.10.0] - 2026-12-25
 

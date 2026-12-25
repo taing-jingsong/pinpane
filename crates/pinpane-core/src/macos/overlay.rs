@@ -875,7 +875,7 @@ pub fn open_panel(
             | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
     // Keep Pinpane out of screenshots and screen sharing, including its own capture (F23).
-    panel.setSharingType(NSWindowSharingType::None);
+    panel.setSharingType(sharing());
     panel.setContentAspectRatio(NSSize::new(w, h));
     panel.center();
 
@@ -1041,7 +1041,7 @@ fn make_bubble(mtm: MainThreadMarker, pid: i32) -> (Retained<NSPanel>, Retained<
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
-    bubble.setSharingType(NSWindowSharingType::None);
+    bubble.setSharingType(sharing());
     bubble.setOpaque(false);
     bubble.setBackgroundColor(Some(&NSColor::clearColor()));
     bubble.setHasShadow(true);
@@ -1108,5 +1108,15 @@ fn snap_to_edges(window: &NSWindow) {
     // Moving posts another move notification: only move when it changes something.
     if (x, y) != (f.origin.x, f.origin.y) {
         window.setFrameOrigin(NSPoint::new(x, y));
+    }
+}
+
+/// Hidden from screenshots, except in debug builds started with `PINPANE_SCREENSHOTS=1`
+/// (for README images; never in release builds).
+fn sharing() -> NSWindowSharingType {
+    if cfg!(debug_assertions) && std::env::var_os("PINPANE_SCREENSHOTS").is_some() {
+        NSWindowSharingType::ReadOnly
+    } else {
+        NSWindowSharingType::None
     }
 }

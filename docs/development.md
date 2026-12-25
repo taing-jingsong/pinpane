@@ -86,6 +86,18 @@ The zip is signed with your development certificate but not notarized (that need
 Developer ID), so Gatekeeper rejects a downloaded copy until the user allows it; the README's
 "Install (download)" says how.
 
+## Screenshots for the docs
+
+Floating windows are hidden from screenshots and recordings. A **debug** build started with
+`PINPANE_SCREENSHOTS=1` shows them (release builds ignore it):
+
+```bash
+pinpane stop                                   # the variable is read when the background process starts
+PINPANE_SCREENSHOTS=1 target/macos/Pinpane.app/Contents/MacOS/pinpane open --pick
+```
+
+Stop it again afterwards (`pinpane stop`) so floating windows go back to being hidden.
+
 ## Checks before a commit
 
 ```bash

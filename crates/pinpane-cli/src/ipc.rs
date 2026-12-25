@@ -241,8 +241,13 @@ fn start_daemon() -> Result<(), Error> {
         )
     })?;
     // -n: a new instance, even if `pinpane open` already runs one. -g: stay in the background.
-    let status = std::process::Command::new("/usr/bin/open")
-        .args(["-n", "-g"])
+    let mut open = std::process::Command::new("/usr/bin/open");
+    open.args(["-n", "-g"]);
+    // `open` doesn't pass our environment on; carry the debug screenshot switch over.
+    if cfg!(debug_assertions) && std::env::var_os("PINPANE_SCREENSHOTS").is_some() {
+        open.args(["--env", "PINPANE_SCREENSHOTS=1"]);
+    }
+    let status = open
         .arg(&bundle)
         .args(["--args", "daemon"])
         .status()
