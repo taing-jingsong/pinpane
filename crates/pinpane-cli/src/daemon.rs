@@ -198,11 +198,12 @@ fn close_all() {
 
 /// Main thread. Beeps if there is no window to float or it cannot be captured.
 fn float_front() {
-    let size = crate::DEFAULT_SIZE;
-    if macos::front_window()
-        .and_then(|w| open(w.id, None, size, size))
-        .is_err()
-    {
+    let opened = crate::config::load().and_then(|c| {
+        let w = macos::front_window()?;
+        open(w.id, None, &c.window)
+    });
+    if let Err(e) = opened {
+        log(&format!("float front window: {e}"));
         NSBeep();
     }
 }
@@ -329,12 +330,11 @@ fn check(ok: bool, what: &str) -> String {
 /// errors show in an alert.
 fn open_in_background(target: Target, video: bool) {
     std::thread::spawn(move || {
-        let size = crate::DEFAULT_SIZE;
         if let Err(e) = handle(Command::Open {
             target,
             first: false,
-            width: size,
-            height: size,
+            width: None,
+            height: None,
             video,
             no_pip: false,
         }) && !matches!(&e, Error::Platform(m) if m == NOT_PICKED)
@@ -427,8 +427,14 @@ fn handle(command: Command) -> Result<Value, Error> {
             video,
             no_pip,
         } => {
+            let config = crate::config::load()?;
+            let window = crate::config::Window {
+                width: width.unwrap_or(config.window.width),
+                height: height.unwrap_or(config.window.height),
+                ..config.window
+            };
             // The CLI checks this too; NaN or tiny sizes would make a broken window.
-            if !(width >= 50.0 && height >= 50.0) {
+            if !(window.width >= 50.0 && window.height >= 50.0) {
                 return Err(Error::Platform(
                     "width and height must be at least 50".into(),
                 ));
@@ -446,7 +452,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             // thread: osascript takes 0.2 s, more on first use.
             let (id, video) = match video {
                 true => {
-                    let v = video_source(id, !no_pip)?;
+                    let v = video_source(id, !no_pip && config.video.pip)?;
                     (v.pip.unwrap_or(id), Some(v))
                 }
                 false => (id, None),
@@ -454,7 +460,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             // A video window is found again (PiP), so its pick doesn't apply.
             let picked = picked.filter(|_| video.is_none());
             to_json(on_main(move || {
-                let info = open(id, picked.as_ref(), width, height)?;
+                let info = open(id, picked.as_ref(), &window)?;
                 let Some(v) = video else {
                     return Ok(info);
                 };
@@ -573,11 +579,11 @@ fn to_json(value: impl serde::Serialize) -> Result<Value, Error> {
 }
 
 /// Main thread: opens a floating window and keeps it as a new session.
+/// Main thread: floats `id` with the config's size and opacity.
 fn open(
     id: WindowId,
     picked: Option<&picker::Picked>,
-    width: f64,
-    height: f64,
+    config: &crate::config::Window,
 ) -> Result<SessionInfo, Error> {
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
@@ -588,7 +594,10 @@ fn open(
             drop(panel);
         });
     });
-    let panel = overlay::open_panel(id, picked, width, height, on_close)?;
+    let panel = overlay::open_panel(id, picked, config.width, config.height, on_close)?;
+    if config.opacity < 1.0 {
+        panel.set_opacity(config.opacity);
+    }
     let window = panel.source.clone();
     SESSIONS.with_borrow_mut(|s| s.insert(session, panel));
     Ok(SessionInfo {

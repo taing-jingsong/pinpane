@@ -33,8 +33,11 @@ pub enum Command {
     Open {
         target: Target,
         first: bool,
-        width: f64,
-        height: f64,
+        /// Maximum initial size; `None` takes the config file's (`config.rs`).
+        #[serde(default)]
+        width: Option<f64>,
+        #[serde(default)]
+        height: Option<f64>,
         /// Float the video in a Chromium browser window (`video.rs`): through Picture in
         /// Picture, or with `no_pip` by cropping the browser window.
         #[serde(default)]
@@ -264,8 +267,8 @@ mod tests {
             Command::Open {
                 target: Target::App("Safari".into()),
                 first: false,
-                width: 400.0,
-                height: 300.0,
+                width: Some(400.0),
+                height: Some(300.0),
                 video: false,
                 no_pip: false
             }

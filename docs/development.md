@@ -39,6 +39,22 @@ start and stop, every failed command with its request, a video window's first er
 and panics. It starts afresh once it passes 1 MB. (`$TMPDIR/pinpane.log` is the bundle script's
 `--run` output, emptied on each run.)
 
+## Saved settings
+
+Optional file `~/Library/Application Support/Pinpane/config.toml`; `pinpane config` prints its path, the settings in effect, or an example when it doesn't exist:
+
+```toml
+[window]
+width = 480      # maximum initial size of a new floating window, in points (at least 50)
+height = 480
+opacity = 1.0    # 0.1 to 1
+
+[video]
+pip = true       # Float Video uses Picture in Picture (false: crop, like --no-pip)
+```
+
+The background process reads it at every open, so edits apply right away. Flags (`--width`, `--height`, `--opacity`, `--no-pip`) win. A mistake in the file (unknown key, value out of range, broken TOML) makes opening fail with the file's line; `pinpane doctor` flags it.
+
 ## Tab completion
 
 `pinpane completions zsh|bash|fish|elvish|powershell` prints a completion script. For zsh:

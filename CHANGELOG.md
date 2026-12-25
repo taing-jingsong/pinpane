@@ -6,6 +6,12 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Saved settings in `~/Library/Application Support/Pinpane/config.toml` (optional): the size and
+  opacity of new floating windows, and whether Float Video uses Picture in Picture. Flags still
+  win. `pinpane config` shows the file and the settings in effect; `pinpane doctor` checks it.
+
 ## [0.7.1] - 2026-12-25
 
 ### Fixed

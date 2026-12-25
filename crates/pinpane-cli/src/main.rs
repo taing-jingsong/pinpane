@@ -4,6 +4,8 @@
 //! Pinpane.app itself, so the permissions are Pinpane's and not the terminal's (plan §8.5).
 
 #[cfg(target_os = "macos")]
+mod config;
+#[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
 mod debug;
@@ -76,6 +78,8 @@ enum Command {
     },
     /// Check permissions and setup
     Doctor,
+    /// Show the config file's path and the settings in effect
+    Config,
     /// Start the background process (other commands start it when needed)
     Start,
     /// Stop the background process and close every floating window
@@ -100,12 +104,12 @@ struct OpenArgs {
     /// With several matching windows, take the first instead of failing
     #[arg(long)]
     first: bool,
-    /// Maximum initial width, in points
-    #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
-    width: f64,
-    /// Maximum initial height, in points
-    #[arg(long, default_value_t = DEFAULT_SIZE, value_parser = positive)]
-    height: f64,
+    /// Maximum initial width, in points [default: 480, or the config file's]
+    #[arg(long, value_parser = positive)]
+    width: Option<f64>,
+    /// Maximum initial height, in points [default: 480, or the config file's]
+    #[arg(long, value_parser = positive)]
+    height: Option<f64>,
     /// Show only the video playing in a Chromium browser window (needs the browser's View >
     /// Developer > Allow JavaScript from Apple Events)
     #[arg(long, conflicts_with = "crop")]
@@ -208,9 +212,6 @@ enum DebugCommand {
         fy: f64,
     },
 }
-
-/// Default maximum size of a new floating window, in points (`open`, ⌃⌥⌘F).
-const DEFAULT_SIZE: f64 = 480.0;
 
 fn positive(s: &str) -> Result<f64, String> {
     match s.parse::<f64>() {
@@ -408,6 +409,21 @@ fn run(command: Command) -> Result<(), Error> {
             Ok(())
         }
         Command::Doctor => doctor(),
+        Command::Config => {
+            let path = config::path();
+            if !path.exists() {
+                println!(
+                    "No config file; defaults in use. To change them, create {} with:\n",
+                    path.display()
+                );
+                print!("{}", config::EXAMPLE);
+                return Ok(());
+            }
+            let c = config::load()?;
+            println!("{}\n", path.display());
+            print!("{}", toml::to_string(&c).expect("plain data serializes"));
+            Ok(())
+        }
         Command::Start => {
             let reply: serde_json::Value = ipc::call(Ipc::Ping)?;
             println!("Pinpane is running (pid {}).", reply["pid"]);
@@ -472,8 +488,8 @@ fn open_args(args: OpenArgs, video: bool) -> Result<(), Error> {
 fn open(
     target: ipc::Target,
     video: Option<bool>,
-    width: f64,
-    height: f64,
+    width: Option<f64>,
+    height: Option<f64>,
     look: Look,
 ) -> Result<(), Error> {
     let s: ipc::SessionInfo = ipc::call(ipc::Command::Open {
@@ -597,6 +613,13 @@ fn doctor() -> Result<(), Error> {
         )
     );
     println!("log               {}", daemon::log_path().display());
+    let path = config::path();
+    let state = match config::load() {
+        Ok(_) if !path.exists() => "not found, defaults in use".to_string(),
+        Ok(_) => "ok".to_string(),
+        Err(_) => "ERROR: run `pinpane config` for details".to_string(),
+    };
+    println!("config            {} ({state})", path.display());
     println!(
         "[{}] Screen Recording  required: System Settings → Privacy & Security → Screen & System Audio Recording",
         mark(r.screen_recording)
