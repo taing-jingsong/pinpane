@@ -40,8 +40,21 @@ Environment: macOS 26.5.2, Rust 1.100.1, debug build. Command: `scripts/bundle-m
 
 - Every callback carried pixels, even though the window looked static (probably the blinking cursor). Do not assume "static window = no frames".
 - **Gotcha:** `SCStream` asserts `CGS_REQUIRE_INIT` in a process without a WindowServer connection. Until there is an `NSApplication` (spike E3), calling `CGMainDisplayID()` first fixes it.
+- **Covered source (2026-12-24).** Fixture: `$TMPDIR/pinpane-e10` (video + a counter redrawn every frame) in a throwaway Chrome started with `--disable-backgrounding-occluded-windows`, fully covered by a second Chrome window. Command: `scripts/bundle-macos.sh --run debug capture <ID> 25`. A recorder in the page counted, per second, Chrome's draws (`requestAnimationFrame`) and video frames shown.
+
+  | Case | Capture | Chrome during the run |
+  |---|---|---|
+  | On another desktop, not covered | 29.6 FPS | — |
+  | On another desktop, fully covered | 29.5 FPS | — |
+  | **On the desktop being looked at, fully covered** (user switched there) | **11.0 FPS average, bursts of 0–2 FPS lasting up to 7 s**, between bursts of 17–29 | 120 draws/s and 30 video frames/s every second |
+
+  Chrome kept drawing the whole time, yet frames did not reach the capture.
+
+  **Native app, same test (2026-12-25):** QuickTime Player looping `clip.mp4` (muted), fully covered by a throwaway Chrome window, user on that desktop: **25.3 FPS average**, 28–30 FPS for most seconds; the short dips (seconds 10, 12, 21–23) line up with the desktop switches. Not covered, on another desktop: 29.5 FPS.
+
+  **Conclusion:** macOS keeps delivering a covered window's frames on the visible desktop. The drop is Chrome's own: it stops presenting finished frames to a window it sees as occluded, while its page keeps running (`--disable-backgrounding-occluded-windows` only keeps the page running). Pinpane's core premise holds for native apps; for Chromium, keep the source on another desktop (or use `--video`, whose PiP window is a separate window).
 - **Open:**
-  1. Repeat with the source fully covered by other windows. This is the core premise of the project.
+  1. Chromium covered on the visible desktop: does a sliver left uncovered, or a Chrome switch, keep it at full rate?
   2. Measure WindowServer's extra CPU on a quiet machine. Its baseline swung between 28% and 52% while the user was active, so the capture cost could not be isolated with `ps`.
 
 ## E3 + E4: floating window
