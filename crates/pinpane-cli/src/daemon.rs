@@ -599,6 +599,11 @@ fn open(
         panel.set_opacity(config.opacity);
     }
     let window = panel.source.clone();
+    panel.set_context_menu(Box::new(move || {
+        SESSIONS
+            .with_borrow(|s| s.get(&session).map(|p| session_menu(session, p)))
+            .unwrap_or_default()
+    }));
     SESSIONS.with_borrow_mut(|s| s.insert(session, panel));
     Ok(SessionInfo {
         id: session,

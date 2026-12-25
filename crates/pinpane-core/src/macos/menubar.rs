@@ -8,8 +8,9 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu,
-    NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSAlert, NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSImage,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSView,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
@@ -138,6 +139,31 @@ impl MenuTarget {
             }
         }
     }
+}
+
+thread_local! {
+    /// The target of the last context menu; kept until the next one, since the menu holds its
+    /// target weakly.
+    static POP_UP: RefCell<Option<Retained<MenuTarget>>> = const { RefCell::new(None) };
+}
+
+/// Shows `entries` as a context menu at `event`'s pointer, over `view`. Main thread.
+pub fn pop_up(entries: Vec<Entry>, event: &NSEvent, view: &NSView) {
+    let mtm = MainThreadMarker::from(view);
+    let target = MenuTarget::alloc(mtm).set_ivars(Menu {
+        build: Vec::new,
+        actions: RefCell::default(),
+    });
+    let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    let mut actions = vec![];
+    for entry in entries {
+        menu.addItem(&target.item(mtm, entry, &mut actions));
+    }
+    *target.ivars().actions.borrow_mut() = actions;
+    POP_UP.with_borrow_mut(|p| *p = Some(target));
+    NSMenu::popUpContextMenu_withEvent_forView(&menu, event, view);
 }
 
 /// Shows `text` in an alert and waits for OK. Main thread only; does nothing elsewhere.

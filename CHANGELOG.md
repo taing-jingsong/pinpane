@@ -11,6 +11,8 @@ All notable changes to Pinpane are listed here. The format follows
 - Saved settings in `~/Library/Application Support/Pinpane/config.toml` (optional): the size and
   opacity of new floating windows, and whether Float Video uses Picture in Picture. Flags still
   win. `pinpane config` shows the file and the settings in effect; `pinpane doctor` checks it.
+- Right-click (or ⌃-click) a floating window for its menu: media controls on video windows,
+  opacity, click-through, bubble, close. The same menu as the window's entry in the menu bar.
 
 ## [0.7.1] - 2026-12-25
 

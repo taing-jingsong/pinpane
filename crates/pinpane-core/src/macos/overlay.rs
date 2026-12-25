@@ -44,6 +44,8 @@ struct PanelActions {
     scroll: EventAction,
     /// Media bar buttons (`Panel::set_media`), and the bar, to hit-test clicks.
     media: OnceCell<(MediaAction, Retained<NSView>)>,
+    /// Makes the right-click menu (`Panel::set_context_menu`).
+    context_menu: OnceCell<Box<dyn Fn() -> Vec<super::menubar::Entry>>>,
 }
 
 /// A button of the media bar, left to right.
@@ -114,6 +116,15 @@ define_class!(
                     action(MEDIA_BUTTONS[(p.x / BUTTON) as usize]);
                     return;
                 }
+            }
+            let control_click = event.r#type() == NSEventType::LeftMouseDown
+                && event.modifierFlags().contains(NSEventModifierFlags::Control);
+            if (event.r#type() == NSEventType::RightMouseDown || control_click)
+                && on_picture()
+                && let (Some(build), Some(view)) = (actions.context_menu.get(), self.contentView())
+            {
+                super::menubar::pop_up(build(), event, &view);
+                return;
             }
             match event.r#type() {
                 NSEventType::LeftMouseDown
@@ -523,6 +534,11 @@ impl Panel {
         self.inner.set_crop(crop)
     }
 
+    /// Right-click (or ⌃-click) on the picture shows the menu `build` makes then (F20).
+    pub fn set_context_menu(&self, build: Box<dyn Fn() -> Vec<super::menubar::Entry>>) {
+        let _ = self.inner.panel.ivars().context_menu.set(build);
+    }
+
     /// Adds a media bar along the bottom, shown while the pointer is over the window.
     /// `on_button` runs on the main thread when a button is clicked. Once per panel.
     pub fn set_media(&self, on_button: Box<dyn Fn(MediaButton)>) -> Result<(), Error> {
@@ -721,6 +737,7 @@ pub fn open_panel(
         command_click: OnceCell::new(),
         scroll: OnceCell::new(),
         media: OnceCell::new(),
+        context_menu: OnceCell::new(),
     });
     let panel: Retained<FloatingPanel> = unsafe {
         msg_send![super(panel), initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), size),
