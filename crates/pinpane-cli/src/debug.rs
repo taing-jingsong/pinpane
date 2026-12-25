@@ -2,11 +2,57 @@
 
 /// Spike E1: capture a window and print FPS, frame size, CPU and memory once a second.
 pub fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core::Error> {
+    let cap = pinpane_core::macos::capture::start(id, 30, None, None)?;
+    println!("capturing window {} for {secs} s at max 30 FPS", id.0);
+    report(&cap, secs);
+    Ok(())
+}
+
+/// Spike E7: show the system window picker, then capture the picked window through the picker's
+/// own filter, without the window lookup that needs Screen Recording permission.
+pub fn pick_capture(secs: u64) -> Result<(), pinpane_core::Error> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    use objc2_foundation::{NSDate, NSRunLoop};
+    use pinpane_core::macos::{capture, picker};
+
+    println!(
+        "Screen Recording permission: {}",
+        pinpane_core::macos::screen_capture_allowed()
+    );
+    let mtm = MainThreadMarker::new().expect("debug commands run on the main thread");
+    NSApplication::sharedApplication(mtm)
+        .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let (tx, rx) = std::sync::mpsc::channel();
+    picker::pick(
+        Box::new(move |picked| {
+            let _ = tx.send(picked);
+        }),
+        "dev.pinpane.app",
+    );
+    println!("pick a window in the macOS picker…");
+    let picked = loop {
+        if let Ok(picked) = rx.try_recv() {
+            break picked;
+        }
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.1));
+    };
+    let id = picked?.ok_or_else(|| pinpane_core::Error::Platform("no window picked".into()))?;
+    let filter = picker::take_last_filter()
+        .ok_or_else(|| pinpane_core::Error::Platform("the picker kept no filter".into()))?;
+    let cap = capture::start_picked(id, &filter, 30)?;
+    println!(
+        "capturing picked window {} for {secs} s at max 30 FPS",
+        id.0
+    );
+    report(&cap, secs);
+    Ok(())
+}
+
+fn report(cap: &pinpane_core::macos::capture::Capture, secs: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::{Duration, Instant};
 
-    let cap = pinpane_core::macos::capture::start(id, 30, None, None)?;
-    println!("capturing window {} for {secs} s at max 30 FPS", id.0);
     println!(
         "{:>4}  {:>6}  {:>6}  {:>11}  {:>6}  {:>8}",
         "SEC", "FPS", "CALLS", "SIZE", "CPU%", "RSS MB"
@@ -44,7 +90,6 @@ pub fn capture(id: pinpane_core::WindowId, secs: u64) -> Result<(), pinpane_core
         total_frames as f64 / wall,
         total_cpu / wall * 100.0
     );
-    Ok(())
 }
 
 /// Spike E5: post one input event to a window's app and report whether focus moved.

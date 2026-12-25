@@ -4,13 +4,13 @@ Results of the spikes in plan §21. Record the macOS version, the machine, and w
 
 | # | Spike | Status | Result |
 |---|---|---|---|
-| E1 | SCK window capture at 30 FPS | ✅ **Pass** (occluded-window case still to check) | See below |
+| E1 | SCK window capture at 30 FPS | ✅ **Pass** (covered on the visible desktop: Chromium stalls, native apps fine) | See below |
 | E2 | Minimized / other Space / fullscreen source | Not started | |
 | E3 | IOSurface → CALayer display | ✅ **Pass** | See below |
 | E4 | NSPanel on top across Spaces, no focus steal | ✅ **Pass** | See below |
 | E5 | Input forwarding | ❌ **Fail for mouse**, ✅ keys work | See below |
 | E6 | Signed `.app` keeps permission across rebuilds | ✅ **Pass** | See below |
-| E7 | `SCContentSharingPicker` without permission | Not started | |
+| E7 | `SCContentSharingPicker` without permission | ✅ **Pass** | See below |
 
 **Phase 0 exit criteria (plan §21): E1, E3, E4 and E6 pass → met on 2026-12-23.** E5 still decides the scope of interactive mode (Phase 5).
 
@@ -287,3 +287,23 @@ E10 fixture in tab 1, a plain page in tab 2, Chrome on another desktop than the 
    resizing the PiP window from Pinpane, controlling the video while its tab is in the
    background (Apple Events JavaScript currently targets the active tab).
 
+## E7: capture through the window picker without Screen Recording permission
+
+Environment: macOS 26.5.2, 2026-12-25. Command: `pinpane debug pick-capture <secs>` (run with
+`scripts/bundle-macos.sh --run`). It shows `SCContentSharingPicker`, keeps the
+`SCContentFilter` the picker returns and starts an `SCStream` with it, skipping
+`SCShareableContent` (the lookup that needs permission). Same window both runs.
+
+| Screen Recording for `dev.pinpane.app` | Capture |
+|---|---|
+| Granted | ✅ works; FPS follows the window's changes |
+| Reset (`tccutil reset ScreenCapture dev.pinpane.app`), no prompt accepted | ✅ **25.8 FPS** average, 1786×2062 px |
+
+**Conclusions:**
+1. A window the user picks in the system picker can be captured without Screen Recording
+   permission, through the picker's own filter. `includedWindows` still gives its ID.
+2. Without permission Pinpane can't list or look up windows itself, so only picked windows work:
+   `pinpane open <words>`, `list`, `--video` (which finds the PiP window) still need permission.
+3. Not tested: whether that filter survives the window being closed and reopened, or the daemon
+   restarting (each pick gives a new filter; it can't be stored); a picked window's title and
+   bounds without permission; macOS's "is sharing your screen" indicator while capturing.

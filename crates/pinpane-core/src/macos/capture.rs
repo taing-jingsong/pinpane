@@ -243,14 +243,34 @@ pub fn start(
             scheduled: AtomicBool::new(false),
         })
     });
-    let id = window;
-    let window = find_window(id)?;
+    let found = find_window(window)?;
+    let filter = unsafe {
+        SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &found)
+    };
+    start_filter(window, &filter, fps, display, on_stop)
+}
+
+/// Spike E7: starts capturing through a filter the system window picker returned, skipping the
+/// window lookup that needs Screen Recording permission.
+pub fn start_picked(
+    window: WindowId,
+    filter: &SCContentFilter,
+    fps: u32,
+) -> Result<Capture, Error> {
+    start_filter(window, filter, fps, None, None)
+}
+
+fn start_filter(
+    id: WindowId,
+    filter: &SCContentFilter,
+    fps: u32,
+    display: Option<Arc<Display>>,
+    on_stop: Option<OnStop>,
+) -> Result<Capture, Error> {
     // SCStream asserts (CGS_REQUIRE_INIT) unless the WindowServer connection exists. NSApplication
     // creates it in a full app; until spike E3 adds one, any CoreGraphics display call does.
     unsafe { super::CGMainDisplayID() };
     unsafe {
-        let filter =
-            SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
         let scale = f64::from(filter.pointPixelScale());
         let rect = filter.contentRect();
 
@@ -265,7 +285,7 @@ pub fn start(
         let delegate = on_stop.map(StopObserver::new);
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
-            &filter,
+            filter,
             &config,
             delegate.as_deref().map(ProtocolObject::from_ref),
         );

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
+use objc2::{AllocAnyThread, DefinedClass, Message, define_class, msg_send, sel};
 use objc2_foundation::{NSArray, NSError, NSObject, NSString};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCContentSharingPicker, SCContentSharingPickerMode,
@@ -39,6 +39,9 @@ define_class!(
             filter: &SCContentFilter,
             _stream: Option<&SCStream>,
         ) {
+            if let Ok(mut f) = LAST_FILTER.lock() {
+                *f = Some(PickedFilter(filter.retain()));
+            }
             // `includedWindows` is macOS 15.2+: ask before calling it.
             let has: bool = unsafe { msg_send![filter, respondsToSelector: sel!(includedWindows)] };
             let picked = match has {
@@ -77,6 +80,19 @@ impl PickObserver {
             on_pick(result);
         }
     }
+}
+
+struct PickedFilter(Retained<SCContentFilter>);
+// SAFETY: SCContentFilter is an immutable description of what to capture; ScreenCaptureKit
+// hands it across its own queues.
+unsafe impl Send for PickedFilter {}
+
+/// The filter of the last pick (spike E7).
+static LAST_FILTER: Mutex<Option<PickedFilter>> = Mutex::new(None);
+
+/// Spike E7: the filter of the last picked window, once.
+pub fn take_last_filter() -> Option<Retained<SCContentFilter>> {
+    LAST_FILTER.lock().ok()?.take().map(|f| f.0)
 }
 
 /// The observer of the last picker; the picker holds it weakly. Replaced by the next `pick`, not

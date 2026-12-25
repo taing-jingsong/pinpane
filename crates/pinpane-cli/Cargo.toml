@@ -13,6 +13,7 @@ path = "src/main.rs"
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
 dialoguer = { version = "0.12.1", default-features = false, features = ["fuzzy-select"] }
+objc2-foundation = "0.3.2"
 pinpane-core = { path = "../pinpane-core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

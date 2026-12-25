@@ -480,6 +480,7 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "pinpane-core",
  "serde",
  "serde_json",

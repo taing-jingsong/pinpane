@@ -184,6 +184,11 @@ enum DebugCommand {
         #[arg(default_value_t = 10)]
         seconds: u64,
     },
+    /// Pick a window in the macOS picker and capture it through the picker's filter (spike E7)
+    PickCapture {
+        #[arg(default_value_t = 10)]
+        seconds: u64,
+    },
     /// Post one input event to a window's app (spike E5)
     Poke {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -435,6 +440,7 @@ fn run(command: Command) -> Result<(), Error> {
         Command::Debug(DebugCommand::Capture { id, seconds }) => {
             debug::capture(WindowId(id), seconds)
         }
+        Command::Debug(DebugCommand::PickCapture { seconds }) => debug::pick_capture(seconds),
         Command::Debug(DebugCommand::Poke { args }) => debug::poke(&args),
         Command::Debug(DebugCommand::Js { id, code }) => debug::js(id, &code),
         Command::Debug(DebugCommand::Ax { id, action, fx, fy }) => debug::ax(id, &action, fx, fy),
