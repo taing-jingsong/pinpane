@@ -322,9 +322,14 @@ fn session_menu(id: u32, panel: &overlay::Panel) -> Vec<Entry> {
             SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_opacity(o)));
         })
     });
-    let (through, bubble) = (panel.is_click_through(), panel.is_bubble());
+    let (through, bubble, fade) = (panel.is_click_through(), panel.is_bubble(), panel.is_fade());
+    entries.push(Entry::Submenu("Opacity".into(), opacity.into()));
+    if !panel.has_media() {
+        entries.push(Entry::check("Fade on Hover", fade, move || {
+            SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_fade(!fade)));
+        }));
+    }
     entries.extend([
-        Entry::Submenu("Opacity".into(), opacity.into()),
         Entry::check("Click-Through", through, move || {
             SESSIONS.with_borrow(|s| s.get(&id).map(|p| p.set_click_through(!through)));
         }),
@@ -523,6 +528,7 @@ fn handle(command: Command) -> Result<Value, Error> {
             click_through,
             crop,
             bubble,
+            fade,
         } => {
             // The CLI checks this too; below 0.1 the window is lost on screen.
             if let Some(o) = opacity
@@ -544,6 +550,9 @@ fn handle(command: Command) -> Result<Value, Error> {
                     }
                     if let Some(on) = click_through {
                         panel.set_click_through(on);
+                    }
+                    if let Some(on) = fade {
+                        panel.set_fade(on);
                     }
                     if let Some(on) = bubble {
                         panel.set_bubble(on)?;
@@ -617,9 +626,8 @@ fn open(
         });
     });
     let panel = overlay::open_panel(id, picked, config.width, config.height, on_close)?;
-    if config.opacity < 1.0 {
-        panel.set_opacity(config.opacity);
-    }
+    panel.set_opacity(config.opacity);
+    panel.set_fade(config.fade);
     let window = panel.source.clone();
     panel.set_context_menu(Box::new(move || {
         SESSIONS
@@ -652,6 +660,7 @@ fn save_sessions() {
                     click_through: p.is_click_through(),
                     crop: p.crop(),
                     bubble: p.is_bubble(),
+                    fade: p.is_fade(),
                 };
                 saved.insert(id, saved_window);
             }
@@ -726,6 +735,7 @@ fn reopen(id: WindowId, saved: &restore::Saved) -> Result<(), Error> {
         p.set_frame(saved.frame); // after the crop, which reshapes the window
         p.set_opacity(saved.opacity);
         p.set_click_through(saved.click_through);
+        p.set_fade(saved.fade);
         if saved.bubble {
             p.set_bubble(true)?;
         }

@@ -51,12 +51,13 @@ restore = false  # reopen the floating windows that were open when Pinpane stopp
 width = 480      # maximum initial size of a new floating window, in points (at least 50)
 height = 480
 opacity = 1.0    # 0.1 to 1
+fade = false     # turn almost transparent while the pointer is over the window
 
 [video]
 pip = true       # Float Video uses Picture in Picture (false: crop, like --no-pip)
 ```
 
-The background process reads it at every open, so edits apply right away. Flags (`--width`, `--height`, `--opacity`, `--no-pip`) win. A mistake in the file (unknown key, value out of range, broken TOML) makes opening fail with the file's line; `pinpane doctor` flags it.
+The background process reads it at every open, so edits apply right away. Flags (`--width`, `--height`, `--opacity`, `--fade`, `--no-pip`) win. A mistake in the file (unknown key, value out of range, broken TOML) makes opening fail with the file's line; `pinpane doctor` flags it.
 
 ## Session restore and login
 

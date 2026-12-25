@@ -15,6 +15,7 @@ restore = false  # reopen the floating windows that were open when Pinpane stopp
 width = 480      # maximum initial size of a new floating window, in points (at least 50)
 height = 480
 opacity = 1.0    # 0.1 to 1
+fade = false     # turn almost transparent while the pointer is over the window
 
 [video]
 pip = true       # Float Video uses Picture in Picture (false: crop, like --no-pip)
@@ -40,6 +41,7 @@ pub struct Window {
     pub width: f64,
     pub height: f64,
     pub opacity: f64,
+    pub fade: bool,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -54,6 +56,7 @@ impl Default for Window {
             width: 480.0,
             height: 480.0,
             opacity: 1.0,
+            fade: false,
         }
     }
 }

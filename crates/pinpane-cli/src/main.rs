@@ -145,6 +145,10 @@ struct Look {
     /// Shrink to a bubble showing the app's icon (click it to restore): on or off
     #[arg(long, value_name = "on|off", value_parser = on_off())]
     bubble: Option<bool>,
+    /// Turn almost transparent while the pointer is over the window, to see what's behind: on or
+    /// off (not on video windows)
+    #[arg(long, value_name = "on|off", value_parser = on_off())]
+    fade: Option<bool>,
 }
 
 impl Look {
@@ -153,6 +157,7 @@ impl Look {
             && self.click_through.is_none()
             && self.crop.is_none()
             && self.bubble.is_none()
+            && self.fade.is_none()
     }
 }
 
@@ -269,6 +274,7 @@ fn set_look(id: u32, look: Look) -> Result<(), Error> {
             click_through: look.click_through,
             crop: look.crop,
             bubble: look.bubble,
+            fade: look.fade,
         })?;
     }
     Ok(())

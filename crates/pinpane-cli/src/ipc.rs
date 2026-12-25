@@ -57,6 +57,9 @@ pub enum Command {
         crop: Option<Crop>,
         #[serde(default)]
         bubble: Option<bool>,
+        /// Fade while the pointer is over the window (F25).
+        #[serde(default)]
+        fade: Option<bool>,
     },
     /// Presses a media bar button of a `--video` session. Replies `{}` before the page acts.
     Media { id: u32, button: MediaButton },
@@ -290,7 +293,8 @@ mod tests {
                     width: 200.0,
                     height: 100.0
                 })),
-                bubble: None
+                bubble: None,
+                fade: None
             }
         );
 

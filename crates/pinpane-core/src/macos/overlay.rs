@@ -1,6 +1,6 @@
 //! Native floating window (plan §8.3, spikes E3 + E4).
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::Ordering;
@@ -340,6 +340,22 @@ struct Inner {
     media: OnceCell<MediaBar>,
     /// Text covering the picture (`Panel::set_notice`), made on first use.
     notice: OnceCell<(Retained<NSView>, Retained<NSTextField>)>,
+    /// The opacity the user chose; the window shows less while faded (F25).
+    opacity: Cell<f64>,
+    /// Fades the window while the pointer is over it (`Panel::set_fade`).
+    fade: RefCell<Option<Retained<NSTimer>>>,
+}
+
+/// Opacity of a window faded on hover (F25).
+const FADED: f64 = 0.15;
+
+impl Inner {
+    fn pointer_inside(&self) -> bool {
+        let (p, f) = (NSEvent::mouseLocation(), self.panel.frame());
+        self.panel.isVisible()
+            && (f.origin.x..f.origin.x + f.size.width).contains(&p.x)
+            && (f.origin.y..f.origin.y + f.size.height).contains(&p.y)
+    }
 }
 
 /// Play/pause, seek and mute over a video, shown while the pointer is over the window.
@@ -503,6 +519,7 @@ impl Drop for Panel {
         if let Some(bar) = self.inner.media.get() {
             bar.hover.invalidate();
         }
+        self.set_fade(false);
         // Remove the observers first, so closing here is not reported as a user close.
         for observer in &self.observers {
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
@@ -525,7 +542,41 @@ impl Panel {
 
     /// 0.0 is invisible, 1.0 opaque.
     pub fn set_opacity(&self, opacity: f64) {
+        self.inner.opacity.set(opacity);
         self.inner.panel.setAlphaValue(opacity);
+    }
+
+    /// With `true`, the window turns almost transparent while the pointer is over it, to show
+    /// what's behind (F25). Not on video windows: their media bar needs the pointer.
+    pub fn set_fade(&self, on: bool) {
+        if let Some(timer) = self.inner.fade.take() {
+            timer.invalidate();
+            self.inner.panel.setAlphaValue(self.inner.opacity.get());
+        }
+        if !on || self.has_media() {
+            return;
+        }
+        let weak = Rc::downgrade(&self.inner);
+        let check = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let Some(inner) = weak.upgrade() else { return };
+            let opacity = inner.opacity.get();
+            let alpha = if inner.pointer_inside() {
+                FADED.min(opacity)
+            } else {
+                opacity
+            };
+            if inner.panel.alphaValue() != alpha {
+                inner.panel.setAlphaValue(alpha);
+            }
+        });
+        // Polled like the media bar: a panel that never becomes key gets no tracking events.
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.15, true, &check) };
+        self.inner.fade.replace(Some(timer));
+    }
+
+    pub fn is_fade(&self) -> bool {
+        self.inner.fade.borrow().is_some()
     }
 
     /// Shows only `crop` of the source window (points from its top-left corner), or all of it
@@ -542,6 +593,7 @@ impl Panel {
     /// Adds a media bar along the bottom, shown while the pointer is over the window.
     /// `on_button` runs on the main thread when a button is clicked. Once per panel.
     pub fn set_media(&self, on_button: Box<dyn Fn(MediaButton)>) -> Result<(), Error> {
+        self.set_fade(false); // the bar needs the pointer: a config default doesn't apply
         let mtm = MainThreadMarker::new()
             .ok_or_else(|| Error::Platform("set_media must run on the main thread".into()))?;
         let panel = &self.inner.panel;
@@ -597,11 +649,7 @@ impl Panel {
         let watch = bar.clone();
         let check = RcBlock::new(move |_: NonNull<NSTimer>| {
             let Some(inner) = weak.upgrade() else { return };
-            let (p, f) = (NSEvent::mouseLocation(), inner.panel.frame());
-            let inside = inner.panel.isVisible()
-                && (f.origin.x..f.origin.x + f.size.width).contains(&p.x)
-                && (f.origin.y..f.origin.y + f.size.height).contains(&p.y);
-            if inside {
+            if inner.pointer_inside() {
                 shown.set(Some(Instant::now()));
             }
             watch.setHidden(!shown.get().is_some_and(|t| t.elapsed() < BAR_LINGER));
@@ -688,7 +736,7 @@ impl Panel {
     }
 
     pub fn opacity(&self) -> f64 {
-        self.inner.panel.alphaValue()
+        self.inner.opacity.get()
     }
 
     pub fn crop(&self) -> Option<Rect> {
@@ -849,6 +897,8 @@ pub fn open_panel(
         gone: Cell::new(0),
         media: OnceCell::new(),
         notice: OnceCell::new(),
+        opacity: Cell::new(1.0),
+        fade: RefCell::default(),
     });
     let weak = Rc::downgrade(&inner);
     let check = RcBlock::new(move |timer: NonNull<NSTimer>| {

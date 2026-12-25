@@ -17,6 +17,8 @@ pub struct Saved {
     pub click_through: bool,
     pub crop: Option<Rect>,
     pub bubble: bool,
+    #[serde(default)]
+    pub fade: bool,
 }
 
 pub fn path() -> PathBuf {
@@ -95,6 +97,7 @@ mod tests {
             click_through: false,
             crop: None,
             bubble: false,
+            fade: true,
         };
         let two = [window(1, "Code", "main.rs"), window(2, "Code", "README.md")];
         assert_eq!(find(&saved, &two, &[]), Some(WindowId(2)));

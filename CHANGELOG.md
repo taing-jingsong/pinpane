@@ -6,6 +6,12 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Fade on hover: a floating window turns almost transparent while the pointer is over it, to
+  show what's behind. Per window from the right-click or menu bar menu, `--fade on|off` on
+  `open`/`set`, or `fade = true` in the config for new windows. Not on video windows.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added
