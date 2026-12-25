@@ -6,6 +6,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-25
+
 ### Fixed
 
 - A floating window follows its source's size: after the source is resized or goes fullscreen,
@@ -200,7 +202,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/OWNER/pinpane/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/OWNER/pinpane/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/OWNER/pinpane/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/OWNER/pinpane/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OWNER/pinpane/compare/v0.4.0...v0.5.0
