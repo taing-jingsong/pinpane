@@ -351,21 +351,28 @@ Sources: a small AppKit test app, plus TextEdit where named. Capture type: windo
 | App killed with five windows floating | All end | ✅ all end, `-3815`; commands answered within 50 ms | 3 of 3 |
 | One of several windows closed | Ends | ✅ ends after about 3 s (watchdog). One other try had not ended after 5 s; one TextEdit window ended with `-3815` while the app ran on | 5 of 6 within 5 s |
 | App's **last** window closed, app still running | Ends | ❌ stays, frozen: test app over 85 s (once), 50 s and 40 s (three each); TextEdit over 15 s, the longest watched | 10 of 10 |
+| Source window moved for 8 s, floating as a bubble | Stays | ❌ closed (watchdog); the same move with a normal floating window: stays, 3 of 3 | 2 of 2 |
+| Screen locked | Stays | ❌ window closed 1 s later (watchdog), its source still open; bubble not tested (already closed), picked window, region and video stayed | 1 of 1 |
+| Lid closed | Stays | ❌ picked window and video closed 3 s after the display turned off (watchdog; whether their sources stayed open wasn't checked); region stayed | 1 of 1 |
+| macOS restarted `replayd`, its capture service (idle memory cleanup) | Stays | ❌ region ended, `-3805`; `replayd` was back within 0.1 s | 1 of 1 |
 | App hung 5 to 10 s, its window a bubble | Stays, Pinpane responsive | ⚠️ stays, but the main thread **stalls about 1.5 s out of every 2** | 3 of 3 |
 | App hung 6 s, its window minimized | Same | ⚠️ same stall | 1 of 1 |
 | App hung 10 s, its window visible | Same | ✅ stays, commands answered within 90 ms | 1 of 1 |
 
-**Not run yet:** sleep and wake (once, five in a row), lock over a minute, scaling change, permission turned off,
-"Stop Sharing", and sleep and lock for picked, bubble and video windows. **Not possible here:** unplugging a
+**Not run yet:** sleep and lock again once the watchdog is fixed (once, five in a row, over a minute), scaling change, permission turned off,
+"Stop Sharing". **Not possible here:** unplugging a
 display (none connected).
 
 **Conclusions so far:**
-1. No tested event stopped the stream of a live window, so nothing yet justifies restarting a capture.
+1. `-3805` ended a live region because macOS restarted its capture service: worth recovering in step 5.
    `-3815` always meant the source was gone: it must end the session.
 2. The stall comes from `ax::has_window`, which the once-a-second check calls on the main thread when no frames
    arrive. Fix: ask on the panel's Accessibility thread.
 3. A last window isn't noticed because `has_window` can't tell "no windows left" from "this app exposes none"
    (Ghostty), and macOS keeps listing the window. Possible fix: trust an empty list if the app exposed the window before.
+
+4. The watchdog closes live windows. It compares the source's position in macOS's window list with the one its app
+   reports, and the two disagree while a window moves. Bubbles always take this path. The cause during a lock isn't known yet.
 
 **Baseline** (release build, sources redrawing 30 times a second, 10 s samples; CPU is of one core):
 
