@@ -12,6 +12,8 @@ pinpane open --pick
 The macOS window picker appears: click any window. A live copy of it floats on top of your
 desktop and prints its **session ID** (1, 2, …), which other commands use.
 
+<img src="images/demo.gif" width="720" alt="A build log window (left) and its live floating copy (right)">
+
 Things to try right away:
 
 - **Drag** it anywhere. Dropped within 20 points of a screen edge or corner, it snaps flush.

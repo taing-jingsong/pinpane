@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green" alt="License: MIT or Apache-2.0">
 </p>
 
-<!-- Hero GIF goes here once recorded: <p align="center"><img src="docs/images/demo.gif" width="720" alt="Floating a window with Pinpane"></p> -->
+<p align="center"><img src="docs/images/demo.gif" width="720" alt="A build log window (left) and Pinpane's live floating copy of it (right)"></p>
 
 Keep an eye on a build log, a chat, a dashboard or a video while you work in another app or on another desktop. Pinpane floats a small, always-on-top copy of it that updates live, never steals focus, and stays out of your screenshots and screen sharing.
 
