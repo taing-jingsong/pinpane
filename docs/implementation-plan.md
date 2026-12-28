@@ -5,7 +5,8 @@ source. v0.11 makes floating windows and saved sessions dependable; v0.12 adds n
 one reviewable change, approved before the next.
 
 **Status (2026-12-28):** step 1 is implemented and unit-tested, not yet tried in the running app.
-Everything else: not started. Proposed order: 1, 6 (CI, so later steps are checked by it), 2, 3, 4, 5, 7.
+Step 6 is written and its commands pass locally; it has not run on GitHub yet, and vulnerability alerts are
+still off. Everything else: not started. Proposed order: 1, 6 (CI, so later steps are checked by it), 2, 3, 4, 5, 7.
 
 ## Findings
 
@@ -201,7 +202,7 @@ Acceptance:
   exceeded, start captures asynchronously and hand the result to the main thread, checked by generation.
 - Unit tests: retry decision per code and domain, delays, the 60 s reset, and stale generations.
 
-### Step 6. CI hardening
+### Step 6. CI hardening: written, waiting for a green run
 
 Files: `ci.yml`, new `dependabot.yml`.
 
