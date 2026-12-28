@@ -7,15 +7,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -137,28 +137,99 @@ pub fn run() -> Result<(), Error> {
     let save = RcBlock::new(|_: NonNull<NSTimer>| save_sessions());
     let _save_timer =
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(2.0, true, &save) };
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || serve(stream));
-        }
-    });
+    static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+    std::thread::spawn(move || listen(&listener, &CONNECTIONS));
     let _lock = lock;
     app.run(); // ends the process through terminate
     Ok(())
+}
+
+/// Most connections served at once. Work queued for the main thread is bounded too: `on_main`
+/// waits, so each connection has at most one job there.
+const MAX_CONNECTIONS: usize = 32;
+/// For a client to send its whole request, and for each write of the reply.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One of the `MAX_CONNECTIONS`, counted until dropped.
+struct Permit(&'static AtomicUsize);
+
+impl Permit {
+    fn take(count: &'static AtomicUsize) -> Option<Permit> {
+        let before = count.fetch_add(1, Ordering::Relaxed);
+        let permit = Permit(count); // refused: dropped, which takes it off again
+        (before < MAX_CONNECTIONS).then_some(permit)
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Serves each connection on its own thread; closes those over the limit.
+fn listen(listener: &UnixListener, count: &'static AtomicUsize) {
+    let mut full = false;
+    for stream in listener.incoming() {
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(e) => {
+                log(&format!("cannot accept a connection: {e}"));
+                std::thread::sleep(Duration::from_secs(1)); // it may fail again at once
+                continue;
+            }
+        };
+        let Some(permit) = Permit::take(count) else {
+            if !full {
+                log("too many connections: closing new ones");
+            }
+            full = true;
+            continue;
+        };
+        full = false;
+        // A failed start drops the closure, and with it the connection and the permit.
+        let started = std::thread::Builder::new().spawn(move || {
+            let _permit = permit;
+            serve(stream);
+        });
+        if let Err(e) = started {
+            log(&format!("cannot serve a connection: {e}"));
+        }
+    }
+}
+
+/// The request line, or `None` if it isn't complete within `limit`, is too long or isn't text.
+fn read_request(mut stream: &UnixStream, limit: Duration) -> Option<String> {
+    let deadline = Instant::now() + limit;
+    let mut line = vec![];
+    let mut buf = [0; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || line.len() as u64 > MAX_LINE {
+            return None;
+        }
+        // Fails if the client has gone; then reading doesn't wait.
+        let _ = stream.set_read_timeout(Some(left));
+        let n = match stream.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        line.extend_from_slice(&buf[..n]);
+        if n == 0 || buf[..n].contains(&b'\n') {
+            return String::from_utf8(line).ok();
+        }
+    }
 }
 
 fn serve(stream: UnixStream) {
     if !same_user(&stream) {
         return;
     }
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut line = String::new();
-    if BufReader::new((&stream).take(MAX_LINE))
-        .read_line(&mut line)
-        .is_err()
-    {
+    let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
+    let Some(line) = read_request(&stream, CLIENT_TIMEOUT) else {
         return;
-    }
+    };
     let command = parse(&line);
     let stop = matches!(command, Ok(Command::Stop));
     let result = command.and_then(handle);
@@ -995,5 +1066,110 @@ fn same_user(stream: &UnixStream) -> bool {
     let (mut uid, mut gid) = (0, 0);
     unsafe {
         libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::getuid()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permits_are_limited_and_come_back() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let mut all: Vec<Permit> = (0..MAX_CONNECTIONS)
+            .map(|_| Permit::take(&COUNT).unwrap())
+            .collect();
+        assert!(Permit::take(&COUNT).is_none());
+        assert!(Permit::take(&COUNT).is_none()); // a refusal uses none up
+        // A thread that never started, and one that panicked.
+        let permit = all.pop();
+        drop(move || drop(permit));
+        let permit = all.pop();
+        let panicked = std::thread::spawn(move || {
+            let _permit = permit;
+            panic!("expected by this test");
+        });
+        assert!(panicked.join().is_err());
+        assert_eq!(COUNT.load(Ordering::Relaxed), MAX_CONNECTIONS - 2);
+        drop(all);
+        assert_eq!(COUNT.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_request_has_one_deadline() {
+        let read = |limit, client: fn(UnixStream)| {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            let client = std::thread::spawn(move || client(theirs));
+            let start = Instant::now();
+            let line = read_request(&ours, Duration::from_millis(limit));
+            drop(ours);
+            client.join().unwrap();
+            (line, start.elapsed())
+        };
+        let (line, _) = read(5000, |mut s| {
+            s.write_all(b"he").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            s.write_all(b"llo\n").unwrap();
+        });
+        assert_eq!(line.as_deref(), Some("hello\n"));
+        // Silent, then a byte at a time: each byte must not restart the clock.
+        let (line, _) = read(100, |mut s| {
+            let _ = s.read(&mut [0]); // until the other end closes
+        });
+        assert_eq!(line, None);
+        let (line, took) = read(100, |mut s| {
+            while s.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        assert_eq!(line, None);
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        // Without an end.
+        let (line, _) = read(5000, |mut s| while s.write_all(&[b'x'; 4096]).is_ok() {});
+        assert_eq!(line, None);
+    }
+
+    /// Through a real socket. Only `ping`, which needs no main thread.
+    #[test]
+    fn serves_after_bad_clients() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        const PING: &str = "{\"version\":1,\"command\":\"ping\"}\n";
+        let path = std::env::temp_dir().join(format!("pinpane-test-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || listen(&listener, &COUNT));
+        let ask = |request: &str| {
+            let mut s = UnixStream::connect(&path).unwrap();
+            let _ = s.write_all(request.as_bytes()); // may be closed already
+            let mut reply = String::new();
+            let _ = s.read_to_string(&mut reply);
+            reply
+        };
+        let wait_for = |n| {
+            let start = Instant::now();
+            while COUNT.load(Ordering::Relaxed) != n {
+                assert!(start.elapsed() < Duration::from_secs(4), "not {n}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        assert!(ask(PING).contains("\"Ok\""));
+        assert!(ask("nonsense\n").contains("bad request"));
+        for request in [PING, &PING[..9], ""] {
+            let mut s = UnixStream::connect(&path).unwrap();
+            let _ = s.write_all(request.as_bytes()); // and gone before the reply
+        }
+        assert!(ask(PING).contains("\"Ok\"")); // served in order: the others were accepted
+        // Idle clients take every place; more are closed at once.
+        wait_for(0);
+        let idle: Vec<UnixStream> = (0..MAX_CONNECTIONS)
+            .map(|_| UnixStream::connect(&path).unwrap())
+            .collect();
+        wait_for(MAX_CONNECTIONS);
+        assert_eq!(ask(PING), "");
+        drop(idle);
+        wait_for(0);
+        assert!(ask(PING).contains("\"Ok\""));
+        let _ = fs::remove_file(&path);
     }
 }

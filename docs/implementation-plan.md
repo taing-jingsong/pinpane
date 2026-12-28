@@ -4,9 +4,9 @@ Written 2026-12-28 at v0.10.1; revised the same day after a second review, again
 source. v0.11 makes floating windows and saved sessions dependable; v0.12 adds named layouts. Each step is
 one reviewable change, approved before the next.
 
-**Status (2026-12-28):** step 1 is implemented and unit-tested, not yet tried in the running app.
-Step 6 is done: CI passed on pull request 1, and vulnerability alerts are on. Step 2 is implemented and
-unit-tested, not yet tried in the running app. Everything else: not started. Proposed order: 1, 6 (CI, so later steps are checked by it), 2, 3, 4, 5, 7.
+**Status (2026-12-28):** steps 1, 6, 2 and 3 are done, and all but 6 were also tried in the running app (macOS
+26.5.2), except a start without Screen Recording permission and a real second display. Everything else: not
+started. Order: 1, 6, 2, 3, 4, 5, 7.
 
 ## Findings
 
@@ -118,7 +118,7 @@ uses each display's own frame. Retina is handled by the filter's scale. A moved 
 Tests: two crops of one window with a second window open; several windows with one title; a renamed single window; a
 region on a moved, missing, swapped, resized or negative-origin display; an old region stays without a UUID.
 
-### Step 3. Bound IPC work (finding 7)
+### Step 3. Bound IPC work (finding 7): implemented
 
 File: `daemon.rs`.
 

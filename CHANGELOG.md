@@ -26,6 +26,8 @@ All notable changes to Pinpane are listed here. The format follows
 - Two floating crops of one window both come back to it; the second could show another window of the app.
 - A restored screen region follows its display when displays are rearranged, and isn't floated while that
   display is missing. It could show a different display.
+- The background process serves at most 32 connections at once and drops a client that doesn't send its
+  request within 5 seconds, so a stuck script can't pile up work in it.
 
 ## [0.10.1] - 2026-12-28
 
