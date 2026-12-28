@@ -18,13 +18,16 @@ use objc2_foundation::NSError;
 use objc2_screen_capture_kit::{SCShareableContent, SCWindow};
 
 use objc2_app_kit::NSWorkspace;
-use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString, CGRect};
+use objc2_core_foundation::{
+    CFDictionary, CFNumber, CFNumberType, CFRetained, CFString, CFUUID, CGRect,
+};
 use objc2_core_graphics::{
-    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
+    CGDisplayBounds, CGError, CGGetActiveDisplayList, CGRectMakeWithDictionaryRepresentation,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowBounds,
+    kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 
-use crate::{Error, Rect, WindowId, WindowInfo};
+use crate::{Display, Error, Rect, WindowId, WindowInfo};
 
 /// SCStreamErrorUserDeclined: no Screen Recording permission.
 const SC_ERROR_USER_DECLINED: isize = -3801;
@@ -35,6 +38,47 @@ const SC_ERROR_NO_CAPTURE_SOURCE: isize = -3815;
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGMainDisplayID() -> u32;
+}
+
+#[link(name = "ColorSync", kind = "framework")]
+unsafe extern "C" {
+    /// Null for an unknown display; the caller owns the result.
+    fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> *mut CFUUID;
+}
+
+/// The displays in use. One without a UUID is left out. Needs no permission.
+pub fn displays() -> Result<Vec<Display>, Error> {
+    let mut ids = [0u32; 32];
+    let mut count = 0;
+    let status = unsafe { CGGetActiveDisplayList(32, ids.as_mut_ptr(), &mut count) };
+    if status != CGError::Success {
+        return Err(Error::Platform(format!(
+            "cannot list displays ({})",
+            status.0
+        )));
+    }
+    Ok(ids[..count as usize]
+        .iter()
+        .filter_map(|&id| display(id))
+        .collect())
+}
+
+pub(crate) fn display(id: u32) -> Option<Display> {
+    let uuid = std::ptr::NonNull::new(unsafe { CGDisplayCreateUUIDFromDisplayID(id) })?;
+    let uuid = unsafe { CFRetained::from_raw(uuid) };
+    Some(Display {
+        uuid: CFUUID::new_string(None, Some(&uuid))?.to_string(),
+        bounds: to_rect(CGDisplayBounds(id)),
+    })
+}
+
+fn to_rect(r: CGRect) -> Rect {
+    Rect {
+        x: r.origin.x,
+        y: r.origin.y,
+        width: r.size.width,
+        height: r.size.height,
+    }
 }
 
 /// Whether macOS has granted Screen Recording to this process's responsible app. Never prompts.
@@ -81,12 +125,7 @@ pub fn window_bounds(id: WindowId) -> Result<Option<Rect>, Error> {
         unsafe {
             CGRectMakeWithDictionaryRepresentation(bounds.cast::<CFDictionary>().as_ref(), &mut r)
         };
-        Rect {
-            x: r.origin.x,
-            y: r.origin.y,
-            width: r.size.width,
-            height: r.size.height,
-        }
+        to_rect(r)
     }))
 }
 
@@ -204,13 +243,22 @@ pub(crate) fn to_info(w: &SCWindow, own_pid: u32) -> Option<WindowInfo> {
             id: WindowId(w.windowID().into()),
             title: w.title().map(|t| t.to_string()).unwrap_or_default(),
             app_name: app.applicationName().to_string(),
+            bundle_id: Some(app.bundleIdentifier().to_string()).filter(|b| !b.is_empty()),
             process_id: pid,
-            bounds: Rect {
-                x: frame.origin.x,
-                y: frame.origin.y,
-                width: frame.size.width,
-                height: frame.size.height,
-            },
+            bounds: to_rect(frame),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn displays_have_stable_identities() {
+        let displays = super::displays().unwrap();
+        assert_eq!(displays, super::displays().unwrap());
+        for d in &displays {
+            assert_eq!(d.uuid.len(), 36);
+            assert!(d.bounds.width > 0.0 && d.bounds.height > 0.0);
+        }
     }
 }

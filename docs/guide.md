@@ -156,8 +156,14 @@ pinpane login on             # start Pinpane when you log in (off undoes it)
 
 With `restore = true` under `[general]`, the floating windows that were open when Pinpane stopped
 (quit, `pinpane stop`, logout) come back with their position and look. A window you closed
-yourself doesn't come back. Windows are matched by app and title, retried for 2 minutes while apps
-start; video windows aren't restored.
+yourself doesn't come back. Pinpane looks for 2 minutes while apps start; video windows aren't restored.
+
+- **Windows** are matched by app and title. If no title matches and the app has exactly one window, Pinpane
+  takes that one: a guess, since titles change often. If several windows have the saved title, none is
+  floated.
+- **Screen regions** move along with their display. If it isn't connected, or the region no longer fits on
+  it, the region isn't floated. Regions saved before v0.11 reopen at the same coordinates, on whichever
+  display is there; float the region again to tie it to its display.
 
 A saved window that can't be reopened stays saved for the next start, unless its app had no windows during
 those 2 minutes. Closing all windows (⌃⌥⌘X) stops a restore still in progress. To forget all saved

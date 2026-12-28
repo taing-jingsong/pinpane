@@ -5,8 +5,8 @@ source. v0.11 makes floating windows and saved sessions dependable; v0.12 adds n
 one reviewable change, approved before the next.
 
 **Status (2026-12-28):** step 1 is implemented and unit-tested, not yet tried in the running app.
-Step 6 is written and its commands pass locally; it has not run on GitHub yet, and vulnerability alerts are
-still off. Everything else: not started. Proposed order: 1, 6 (CI, so later steps are checked by it), 2, 3, 4, 5, 7.
+Step 6 is in pull request 1, waiting for its CI run; vulnerability alerts are on. Step 2 is implemented and
+unit-tested, not yet tried in the running app. Everything else: not started. Proposed order: 1, 6 (CI, so later steps are checked by it), 2, 3, 4, 5, 7.
 
 ## Findings
 
@@ -91,7 +91,7 @@ repeated merges, retry after a failed write. The search itself needs AppKit and 
 By hand, with the real files copied aside: a config typo and a restart, then a new window, then fix and restart;
 start without Screen Recording permission, wait 2 minutes, and check that `sessions.json` still has the windows.
 
-### Step 2. Restore only the right source (findings 4 and 5)
+### Step 2. Restore only the right source (findings 4 and 5): implemented
 
 Files: `restore.rs`, `daemon.rs`, `capture.rs`, `macos.rs`.
 
@@ -106,9 +106,12 @@ uses each display's own frame. Retina is handled by the filter's scale. A moved 
   stricter than today, which takes the first.
 - **Bundle ID:** `WindowInfo` has none, but `to_info` already holds the `SCRunningApplication` that does. Add it as an
   optional field and prefer it over the app name. `list --json` gains a field.
-- **Regions:** save the display's UUID (public `CGDisplayCreateUUIDFromDisplayID`) and coordinates relative to it, so
-  a region follows its display. If the display is missing, or the region no longer fits after a resolution
-  change, it stays saved and isn't floated.
+- **Regions:** save the display's UUID (public `CGDisplayCreateUUIDFromDisplayID`) and its frame, next to the
+  region's global coordinates; restore moves the region by as much as the display moved. Global coordinates
+  stay in the file so 0.10.1 can still read it. The display is recorded when the capture starts, because a
+  capture stays with its display. If the display is missing, or the region no longer fits after a
+  resolution change, it stays saved and isn't floated.
+- **Order:** entries whose exact title is open are restored first, so a guess can't take their window.
 - **Old regions without a UUID** restore by global coordinates, as today, and are logged. They stay without a UUID in
   later saves, because the display is only assumed. Floating the region again gives it one.
 

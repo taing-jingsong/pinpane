@@ -5,13 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pinpane_core::{Error, Rect, WindowId, WindowInfo};
+use pinpane_core::{Display, Error, Rect, WindowId, WindowInfo};
 use serde::{Deserialize, Serialize};
 
 /// One floating window, found again by its source's app and title (window IDs change).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub app: String,
+    /// Preferred over `app` when both sides have one. Missing in lists from before v0.11.
+    #[serde(default)]
+    pub bundle_id: Option<String>,
     pub title: String,
     /// The floating window's frame, in screen points (AppKit's, origin bottom-left).
     pub frame: Rect,
@@ -24,6 +27,9 @@ pub struct Saved {
     /// A screen region (F26), reopened as is instead of looking for a window.
     #[serde(default)]
     pub region: Option<Rect>,
+    /// The display `region` was on, as it was then. Missing in lists from before v0.11.
+    #[serde(default)]
+    pub display: Option<Display>,
 }
 
 pub fn path() -> PathBuf {
@@ -165,7 +171,15 @@ pub fn merge(
     });
     saved.extend(open);
     let same_view = |a: &Saved, b: &Saved| {
-        a.app == b.app && a.title == b.title && a.crop == b.crop && a.region == b.region
+        let same_display = match (&a.display, &b.display) {
+            (Some(a), Some(b)) => a.uuid == b.uuid,
+            _ => true,
+        };
+        a.app == b.app
+            && a.title == b.title
+            && a.crop == b.crop
+            && a.region == b.region
+            && same_display
     };
     let pending = pending
         .iter()
@@ -186,39 +200,79 @@ fn write(path: &Path, list: &[Saved]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-/// Why `find` found no window.
+/// Why `find` or `find_region` found nothing.
 #[derive(Debug, PartialEq)]
 pub enum NotFound {
     /// The app has no windows.
     Missing,
-    /// It has windows, and none is surely the saved one.
+    /// It has windows, and none is surely the saved one. Or the region's display isn't there.
     Unclear,
 }
 
-/// The window `saved` showed: same app and title, or else the app's only window. Skips `taken`
-/// (already floated).
+fn same_app(saved: &Saved, w: &WindowInfo) -> bool {
+    match (&saved.bundle_id, &w.bundle_id) {
+        (Some(a), Some(b)) => a == b,
+        _ => saved.app == w.app_name,
+    }
+}
+
+/// Whether a window with the saved app and title is open.
+pub fn has_title(saved: &Saved, windows: &[WindowInfo]) -> bool {
+    windows
+        .iter()
+        .any(|w| same_app(saved, w) && w.title == saved.title)
+}
+
+/// The window `saved` showed: the one with its app and title. If no title matches, the app's only
+/// window: a guess, since titles change often. Skips a view in `taken` (window and crop, already
+/// floated).
 pub fn find(
     saved: &Saved,
     windows: &[WindowInfo],
-    taken: &[WindowId],
+    taken: &[(WindowId, Option<Rect>)],
 ) -> Result<WindowId, NotFound> {
-    let all: Vec<&WindowInfo> = windows.iter().filter(|w| w.app_name == saved.app).collect();
-    let free: Vec<&WindowInfo> = all
+    let all: Vec<&WindowInfo> = windows.iter().filter(|w| same_app(saved, w)).collect();
+    if all.is_empty() {
+        return Err(NotFound::Missing);
+    }
+    let titled: Vec<&WindowInfo> = all
         .iter()
         .copied()
-        .filter(|w| !taken.contains(&w.id))
+        .filter(|w| w.title == saved.title)
         .collect();
-    free.iter()
-        .find(|w| w.title == saved.title)
-        .or(match free.as_slice() {
-            [only] => Some(only),
-            _ => None,
-        })
-        .map(|w| w.id)
-        .ok_or(match all.is_empty() {
-            true => NotFound::Missing,
-            false => NotFound::Unclear,
-        })
+    let candidates = if titled.is_empty() { all } else { titled };
+    match candidates.as_slice() {
+        [only] if !taken.contains(&(only.id, saved.crop)) => Ok(only.id),
+        _ => Err(NotFound::Unclear),
+    }
+}
+
+/// Where the saved `region` is now: moved along with its display `then`. Unclear if that display
+/// isn't connected or the region no longer fits on it. Without `then` (saved before v0.11),
+/// `region` as it is.
+pub fn find_region(
+    region: Rect,
+    then: Option<&Display>,
+    displays: &[Display],
+) -> Result<Rect, NotFound> {
+    let Some(then) = then else {
+        return Ok(region);
+    };
+    let mut same = displays.iter().filter(|d| d.uuid == then.uuid);
+    let (Some(now), None) = (same.next(), same.next()) else {
+        return Err(NotFound::Unclear);
+    };
+    let (now, then) = (now.bounds, then.bounds);
+    let r = Rect {
+        x: region.x + (now.x - then.x),
+        y: region.y + (now.y - then.y),
+        ..region
+    };
+    let fits = r.x >= now.x
+        && r.y >= now.y
+        && r.x + r.width <= now.x + now.width
+        && r.y + r.height <= now.y + now.height;
+    fits.then_some(r).ok_or(NotFound::Unclear)
 }
 
 #[cfg(test)]
@@ -230,6 +284,7 @@ mod tests {
             id: WindowId(id),
             title: title.into(),
             app_name: app.into(),
+            bundle_id: None,
             process_id: 1,
             bounds: Rect {
                 x: 0.0,
@@ -244,6 +299,7 @@ mod tests {
     fn finds_by_app_and_title() {
         let saved = Saved {
             app: "Code".into(),
+            bundle_id: None,
             title: "README.md".into(),
             frame: Rect {
                 x: 0.0,
@@ -257,15 +313,18 @@ mod tests {
             bubble: false,
             fade: true,
             region: None,
+            display: None,
         };
         let two = [window(1, "Code", "main.rs"), window(2, "Code", "README.md")];
         assert_eq!(find(&saved, &two, &[]), Ok(WindowId(2)));
-        assert_eq!(find(&saved, &two, &[WindowId(2)]), Ok(WindowId(1))); // the only free one
+        // Floated already: main.rs is not a stand-in for it.
+        let taken = [(WindowId(2), None)];
+        assert_eq!(find(&saved, &two, &taken), Err(NotFound::Unclear));
         let renamed = [window(1, "Code", "x"), window(3, "Code", "y")];
         assert_eq!(find(&saved, &renamed, &[]), Err(NotFound::Unclear)); // don't guess
         let one = [window(2, "Code", "README.md")];
         assert_eq!(
-            find(&saved, &one, &[WindowId(2)]),
+            find(&saved, &one, &taken),
             Err(NotFound::Unclear) // floated already, not missing
         );
         assert_eq!(
@@ -309,6 +368,7 @@ mod tests {
         };
         Saved {
             app: "Code".into(),
+            bundle_id: None,
             title: title.into(),
             frame: r,
             opacity: 1.0,
@@ -317,7 +377,118 @@ mod tests {
             bubble: false,
             fade: false,
             region: None,
+            display: None,
         }
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn two_crops_come_back_to_one_window() {
+        let windows = [window(1, "Code", "a"), window(2, "Code", "b")];
+        let crop = |x| Saved {
+            crop: Some(rect(x, 0.0, 50.0, 50.0)),
+            ..saved("a")
+        };
+        let taken = [(WindowId(1), crop(0.0).crop)];
+        assert_eq!(find(&crop(50.0), &windows, &taken), Ok(WindowId(1)));
+        assert_eq!(
+            find(&crop(0.0), &windows, &taken),
+            Err(NotFound::Unclear) // the same view
+        );
+    }
+
+    #[test]
+    fn windows_with_one_title_are_unclear() {
+        let windows = [window(1, "Code", "a"), window(2, "Code", "a")];
+        assert_eq!(find(&saved("a"), &windows, &[]), Err(NotFound::Unclear));
+        // Not told apart by one being floated either.
+        let taken = [(WindowId(1), None)];
+        assert_eq!(find(&saved("a"), &windows, &taken), Err(NotFound::Unclear));
+    }
+
+    #[test]
+    fn prefers_the_bundle_id() {
+        let id = |id: &str| Some(id.to_string());
+        let old = saved("a");
+        let new = Saved {
+            bundle_id: id("com.code"),
+            ..saved("a")
+        };
+        let w = |bundle_id, app| WindowInfo {
+            bundle_id,
+            ..window(1, app, "a")
+        };
+        let renamed = [w(id("com.code"), "Code 2")];
+        assert_eq!(find(&new, &renamed, &[]), Ok(WindowId(1)));
+        assert_eq!(find(&old, &renamed, &[]), Err(NotFound::Missing));
+        let other = [w(id("com.other"), "Code")];
+        assert_eq!(find(&new, &other, &[]), Err(NotFound::Missing));
+        assert!(!has_title(&new, &other));
+        assert_eq!(find(&old, &other, &[]), Ok(WindowId(1)));
+        assert_eq!(find(&new, &[w(None, "Code")], &[]), Ok(WindowId(1)));
+    }
+
+    #[test]
+    fn regions_follow_their_display() {
+        let display = |uuid: &str, x, y, width, height| Display {
+            uuid: uuid.into(),
+            bounds: rect(x, y, width, height),
+        };
+        let main = display("main", 0.0, 0.0, 1800.0, 1169.0);
+        let then = display("side", 1800.0, 0.0, 1920.0, 1080.0);
+        let r = rect(1900.0, 100.0, 400.0, 300.0);
+        let find = |now: &[Display]| find_region(r, Some(&then), now);
+
+        assert_eq!(find(&[main.clone(), then.clone()]), Ok(r));
+        // Moved to the left of and above the main display.
+        let moved = display("side", -1920.0, -1080.0, 1920.0, 1080.0);
+        let at = rect(-1820.0, -980.0, 400.0, 300.0);
+        assert_eq!(find(&[main.clone(), moved]), Ok(at));
+        // Swapped: the main display is now where the side one was.
+        let swapped = [
+            display("side", 0.0, 0.0, 1920.0, 1080.0),
+            display("main", 1920.0, 0.0, 1800.0, 1169.0),
+        ];
+        assert_eq!(find(&swapped), Ok(rect(100.0, 100.0, 400.0, 300.0)));
+        // Unplugged, with another display in its place.
+        let other = display("other", 1800.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(find(&[main.clone(), other]), Err(NotFound::Unclear));
+        assert_eq!(find(&[]), Err(NotFound::Unclear));
+        // Too small now.
+        let small = display("side", 1800.0, 0.0, 480.0, 270.0);
+        assert_eq!(find(&[main.clone(), small]), Err(NotFound::Unclear));
+        // Can't be told apart.
+        assert_eq!(find(&[then.clone(), then.clone()]), Err(NotFound::Unclear));
+        // Saved by an older version.
+        assert_eq!(find_region(r, None, &[main]), Ok(r));
+    }
+
+    #[test]
+    fn reads_lists_from_before_v0_11() {
+        let json = r#"[{"app": "Screen region", "title": "t", "opacity": 1.0, "click_through": false,
+            "frame": {"x": 0, "y": 0, "width": 50, "height": 50}, "crop": null, "bubble": false,
+            "region": {"x": 9, "y": 9, "width": 50, "height": 50}}]"#;
+        let list: Vec<Saved> = serde_json::from_str(json).unwrap();
+        assert_eq!((&list[0].bundle_id, &list[0].display), (&None, &None));
+        // Floated again by hand, it has a display and replaces the old entry.
+        let new = Saved {
+            display: Some(Display {
+                uuid: "main".into(),
+                bounds: rect(0.0, 0.0, 1800.0, 1169.0),
+            }),
+            ..list[0].clone()
+        };
+        let open = vec![(1, new.clone())];
+        let merged = merge(&mut BTreeMap::new(), open, &BTreeSet::new(), &list);
+        assert_eq!(merged, [new]);
     }
 
     #[test]
