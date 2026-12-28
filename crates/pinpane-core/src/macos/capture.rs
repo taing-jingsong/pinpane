@@ -132,7 +132,7 @@ impl FrameCounter {
 }
 
 /// Called on a ScreenCaptureKit queue when the stream stops by itself, e.g. the source closed.
-pub type OnStop = Box<dyn Fn(Error) + Send + Sync>;
+pub type OnStop = Box<dyn Fn(&NSError) + Send + Sync>;
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and StopObserver does not implement Drop.
@@ -145,7 +145,7 @@ define_class!(
     unsafe impl SCStreamDelegate for StopObserver {
         #[unsafe(method(stream:didStopWithError:))]
         fn did_stop(&self, _stream: &SCStream, error: &NSError) {
-            (self.ivars())(to_error(Some(error)));
+            (self.ivars())(error);
         }
     }
 );

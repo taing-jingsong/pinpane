@@ -69,6 +69,23 @@ pub enum Command {
     Doctor,
 }
 
+impl Command {
+    /// For the log: without the arguments, which can hold window titles.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Ping => "ping",
+            Command::Stop => "stop",
+            Command::List { .. } => "list",
+            Command::Open { .. } => "open",
+            Command::Sessions => "sessions",
+            Command::Set { .. } => "set",
+            Command::Media { .. } => "media",
+            Command::Close { .. } => "close",
+            Command::Doctor => "doctor",
+        }
+    }
+}
+
 /// Part of the source window to show.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]

@@ -5,8 +5,8 @@ source. v0.11 makes floating windows and saved sessions dependable; v0.12 adds n
 one reviewable change, approved before the next.
 
 **Status (2026-12-28):** steps 1, 6, 2 and 3 are done, and all but 6 were also tried in the running app (macOS
-26.5.2), except a start without Screen Recording permission and a real second display. Everything else: not
-started. Order: 1, 6, 2, 3, 4, 5, 7.
+26.5.2), except a start without Screen Recording permission and a real second display. Step 4: the
+logging is implemented, spike E14 is not run. Everything else: not started. Order: 1, 6, 2, 3, 4, 5, 7.
 
 ## Findings
 
@@ -139,8 +139,8 @@ client gone before the reply. By hand: 100 idle connections, after which `pinpan
 Files: `daemon.rs`, `overlay.rs`, `capture.rs`, `docs/feasibility.md`.
 
 - For each close the user didn't ask for, log: session ID, source kind (window, picked, region, video), origin
-  (stream stopped, watchdog, resume failed), error domain and raw code. ScreenCaptureKit codes count only in
-  `SCStreamErrorDomain`.
+  (stream stopped, watchdog, resume failed), error domain and raw code. The mapping of codes to errors doesn't
+  check the domain yet: E14 records which one macOS sends, and step 5 uses it.
 - Remove titles and search text from the log: command name and error kind instead of the raw request, app name
   only in restore messages. Test this formatting.
 

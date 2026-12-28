@@ -232,9 +232,10 @@ fn serve(stream: UnixStream) {
     };
     let command = parse(&line);
     let stop = matches!(command, Ok(Command::Stop));
+    let name = command.as_ref().map_or("request", Command::name);
     let result = command.and_then(handle);
     if let Err(e) = &result {
-        log(&format!("{} → {e}", line.trim()));
+        log(&format!("{name}: {}", without_titles(e)));
     }
     let mut reply = serde_json::to_string(&Response {
         version: VERSION,
@@ -290,6 +291,22 @@ fn log(msg: &str) {
     );
 }
 
+/// `e` for the log, which users post in bug reports: without window titles, page texts or what the
+/// user searched for. Messages quote those.
+fn without_titles(e: &Error) -> String {
+    match e {
+        Error::AmbiguousWindow(matches) => format!("{} windows match", matches.len()),
+        Error::WindowNotFound(_) => "no window found".into(),
+        _ => {
+            let text = e.to_string();
+            match (text.find('"'), text.rfind('"')) {
+                (Some(a), Some(b)) => format!("{}\"…\"{}", &text[..a], &text[b..][1..]),
+                _ => text,
+            }
+        }
+    }
+}
+
 /// Main thread. Also stops restoring, so no window appears afterwards; the saved windows not
 /// reopened yet stay in `sessions.json` for the next start. Returns how many it closed.
 fn close_all() -> usize {
@@ -305,7 +322,7 @@ fn float_front() {
         open(overlay::Source::Window(w.id), &c.window)
     });
     if let Err(e) = opened {
-        log(&format!("float front window: {e}"));
+        log(&format!("float front window: {}", without_titles(&e)));
         NSBeep();
     }
 }
@@ -451,7 +468,7 @@ fn open_in_background(target: Target, video: bool) {
             no_pip: false,
         }) && !matches!(&e, Error::Platform(m) if m == NOT_PICKED)
         {
-            log(&format!("menu: {e}"));
+            log(&format!("menu: {}", without_titles(&e)));
             DispatchQueue::main().exec_async(move || menubar::alert(&e.to_string()));
         }
     });
@@ -734,17 +751,25 @@ fn open(what: overlay::Source, config: &crate::config::Window) -> Result<Session
     let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     // The user closed the window, or the source window closed: end the session. Deferred,
     // because this can run inside the window's close notification.
-    let on_close: overlay::OnClose = Arc::new(move |err| {
-        let source_gone = err.is_some();
+    let kind = match &what {
+        overlay::Source::Window(_) => "window",
+        overlay::Source::Picked(_) => "picked window",
+        overlay::Source::Region(_) => "region",
+    };
+    let on_close: overlay::OnClose = Arc::new(move |why| {
         DispatchQueue::main().exec_async(move || {
             // Kept for restore only if the source's app quit too (logout); a window closed in a
             // running app was closed on purpose.
             let pid = SESSIONS.with_borrow(|s| s.get(&session).map(|p| p.source.process_id));
             let app_quit = pid.is_some_and(|pid| unsafe { libc::kill(pid as i32, 0) } != 0);
-            if source_gone && app_quit {
+            if why.is_some() && app_quit {
                 SOURCE_GONE.with_borrow_mut(|g| g.insert(session));
             }
             let panel = SESSIONS.with_borrow_mut(|s| s.remove(&session));
+            if let (Some(panel), Some(why)) = (&panel, why) {
+                let kind = if panel.has_media() { "video" } else { kind };
+                log(&format!("session {session} ({kind}) ended: {why}"));
+            }
             drop(panel);
         });
     });
@@ -860,7 +885,7 @@ fn restore_found(windows: &[WindowInfo], give_up: bool) {
         };
         match what.map(|what| reopen(what, &saved)) {
             Ok(Ok(())) => {
-                log(&format!("restored {} — {}", saved.app, saved.title));
+                log(&format!("restored {}", saved.app));
                 taken.extend(id.map(|id| (id, saved.crop)));
             }
             Err(restore::NotFound::Missing) if give_up => {
@@ -889,8 +914,9 @@ fn reopen(what: overlay::Source, saved: &restore::Saved) -> Result<(), Error> {
             && let Err(e) = p.set_crop(saved.crop)
         {
             log(&format!(
-                "restore {} — {}: crop: {e}",
-                saved.app, saved.title
+                "restore {}: crop: {}",
+                saved.app,
+                without_titles(&e)
             ));
         }
         p.set_frame(saved.frame); // after the crop, which reshapes the window
@@ -901,8 +927,9 @@ fn reopen(what: overlay::Source, saved: &restore::Saved) -> Result<(), Error> {
             && let Err(e) = p.set_bubble(true)
         {
             log(&format!(
-                "restore {} — {}: bubble: {e}",
-                saved.app, saved.title
+                "restore {}: bubble: {}",
+                saved.app,
+                without_titles(&e)
             ));
         }
     });
@@ -1008,7 +1035,7 @@ fn follow(
         let state = match state {
             Ok(s) => s,
             Err(e) => {
-                let e = e.to_string();
+                let e = without_titles(&e);
                 if e != last_error {
                     log(&format!("session {session}: {e}"));
                     last_error = e;
@@ -1072,6 +1099,37 @@ fn same_user(stream: &UnixStream) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_has_no_titles() {
+        let check = |e: Error, expected: &str| assert_eq!(without_titles(&e), expected);
+        check(
+            Error::AmbiguousWindow(vec!["1  Mail  Secret".into(), "2  Mail  Secret".into()]),
+            "2 windows match",
+        );
+        check(
+            Error::WindowNotFound("title \"Secret\"".into()),
+            "no window found",
+        );
+        check(
+            Error::Platform("in another tab (\"The \"Secret\" plan\"): bring it".into()),
+            "platform error: in another tab (\"…\"): bring it",
+        );
+        check(
+            Error::Platform("one \" quote".into()),
+            "platform error: one \"…\" quote",
+        );
+        check(
+            Error::Platform("plain (-3805)".into()),
+            "platform error: plain (-3805)",
+        );
+        // What serde quotes from a bad request.
+        let e = parse(r#"{"version":1,"command":"close","id":"Secret"}"#).unwrap_err();
+        assert!(!without_titles(&e).contains("Secret"));
+        let open =
+            parse(r#"{"version":1,"command":"open","target":{"title":"Secret"},"first":false}"#);
+        assert_eq!(open.unwrap().name(), "open");
+    }
 
     #[test]
     fn permits_are_limited_and_come_back() {

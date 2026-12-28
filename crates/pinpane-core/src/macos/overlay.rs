@@ -27,10 +27,10 @@ use objc2_quartz_core::kCAGravityResizeAspect;
 use super::{ax, capture};
 use crate::{Display, Error, Rect, WindowId, WindowInfo};
 
-/// Runs on the main thread when a floating window ends: `None` when the user closed it,
-/// `Some(err)` when capture stopped (e.g. `Error::WindowClosed`). In the second case the window
-/// stays open until its [`Panel`] is dropped.
-pub type OnClose = Arc<dyn Fn(Option<Error>) + Send + Sync>;
+/// Runs on the main thread when a floating window ends: `None` when the user closed it, else what
+/// ended it, for the log (no window titles). In the second case the window stays open until its
+/// [`Panel`] is dropped.
+pub type OnClose = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
 /// Runs when a window subclass below is clicked; set once, after the session exists.
 type Action = OnceCell<Box<dyn Fn()>>;
@@ -424,10 +424,10 @@ impl Inner {
             self.panel.orderOut(None);
             self.bubble.orderFrontRegardless();
             dock(&self.bubble);
-        } else if self.capture.resume().is_err() {
+        } else if let Err(err) = self.capture.resume() {
             // The source window is gone (ScreenCaptureKit only says "start failed"): end the
             // session, as a capture that stops by itself does.
-            (self.on_close)(Some(Error::WindowClosed));
+            (self.on_close)(Some(format!("bubble could not resume: {err}")));
             return Err(Error::WindowClosed);
         } else {
             self.bubble.orderOut(None);
@@ -438,31 +438,32 @@ impl Inner {
         Ok(())
     }
 
-    /// Whether the source window closed while its app runs: ScreenCaptureKit doesn't say so.
-    /// Checked once a second.
-    fn source_gone(&self) -> bool {
+    /// Whether the source window closed while its app runs, and how that shows: ScreenCaptureKit
+    /// doesn't say so. Checked once a second.
+    fn source_gone(&self) -> Option<&'static str> {
         if self.region {
-            return false;
+            return None;
         }
         // A live window delivers ~30 callbacks a second even when idle or on another desktop;
         // closed and minimized windows deliver none, and a bubble's capture is paused.
         let calls = self.capture.stats.callbacks.load(Ordering::Relaxed);
         if calls != self.callbacks.replace(calls) && !self.bubbled.get() {
-            return false;
+            return None;
         }
         match super::window_bounds(self.source.id) {
-            Ok(None) => true,
+            Ok(None) => Some("macOS no longer lists the window"),
             // Never drew (a background tab): the app can't tell it from a closed window either.
-            Ok(Some(_)) if self.capture.stats.frames.load(Ordering::Relaxed) == 0 => false,
+            Ok(Some(_)) if self.capture.stats.frames.load(Ordering::Relaxed) == 0 => None,
             // Listed: minimized, or closed in the last ~30 s. Only the app can tell.
             Ok(Some(bounds)) => {
                 let window = WindowInfo {
                     bounds,
                     ..self.source.clone()
                 };
-                ax::has_window(&window) == Some(false)
+                (ax::has_window(&window) == Some(false))
+                    .then_some("its app no longer has the window")
             }
-            Err(_) => false,
+            Err(_) => None,
         }
     }
 
@@ -510,7 +511,7 @@ impl Inner {
             && let Err(err) = inner.set_bubble(on)
             && !matches!(err, Error::WindowClosed)
         {
-            (inner.on_close)(Some(err));
+            (inner.on_close)(Some(format!("bubble failed: {err}")));
         }
     }
 }
@@ -896,7 +897,8 @@ pub fn open_panel(
     let stopped = on_close.clone();
     let on_stop: capture::OnStop = Box::new(move |err| {
         let stopped = stopped.clone();
-        DispatchQueue::main().exec_async(move || stopped(Some(err)));
+        let why = format!("stream stopped: {} {}", err.domain(), err.code());
+        DispatchQueue::main().exec_async(move || stopped(Some(why)));
     });
     let (capture, display) = match what {
         Source::Window(id) => (capture::start(id, 30, Some(layer), Some(on_stop))?, None),
@@ -963,18 +965,17 @@ pub fn open_panel(
             return;
         };
         // Twice in a row: mid-animation (minimizing) the window's frame matches nothing.
-        let gone = if inner.source_gone() {
-            inner.gone.get() + 1
-        } else {
-            0
-        };
+        let why = inner.source_gone();
+        let gone = why.map_or(0, |_| inner.gone.get() + 1);
         inner.gone.set(gone);
         if gone == 0 {
             inner.follow_size();
         }
-        if gone >= 2 {
+        if let Some(why) = why
+            && gone >= 2
+        {
             unsafe { timer.as_ref() }.invalidate();
-            (inner.on_close)(Some(Error::WindowClosed));
+            (inner.on_close)(Some(format!("watchdog: {why}")));
         }
     });
     let watchdog =
