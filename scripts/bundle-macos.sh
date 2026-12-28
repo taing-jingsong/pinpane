@@ -14,11 +14,13 @@ cd "$(dirname "$0")/.."
 IDENTITY="${PINPANE_SIGN_IDENTITY:-Pinpane Dev}" # falls back to Apple Development, see below
 APP=target/macos/Pinpane.app
 BIN=pinpane
-VERSION=0.10.0
+VERSION=0.10.1
 PROFILE=debug
 if [[ "${1:-}" == "--release" ]]; then
     APP=target/macos-release/Pinpane.app # not the dev app: a running daemon uses that one
     PROFILE=release
+    # Keep this Mac's user name and folders out of the published binary.
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 fi
 # Not inside the repo: ~/Documents etc. are protected folders, and macOS refuses to launch
 # Pinpane with output there unless it has that permission too (error -10810).

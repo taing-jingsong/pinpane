@@ -25,19 +25,28 @@ Keep an eye on a build log, a chat, a dashboard or a video while you work in ano
 
 ## Install
 
+Needs macOS 14 or later on a Mac with Apple silicon.
+
 1. Download `Pinpane-<version>.zip` from [Releases](https://github.com/taing-jingsong/pinpane/releases), unzip it and move `Pinpane.app` to `/Applications`.
 2. Pinpane isn't notarized by Apple yet, so allow it once:
    `xattr -dr com.apple.quarantine /Applications/Pinpane.app`
    (or try to open it, then click **Open Anyway** in System Settings → Privacy & Security).
-3. Add the command to your PATH:
+3. Open Pinpane. It has no window or Dock icon: look for the **pin icon in the menu bar**.
+4. For the terminal, add the command to your PATH:
    ```bash
    mkdir -p ~/.local/bin && ln -sf /Applications/Pinpane.app/Contents/MacOS/pinpane ~/.local/bin/pinpane
    pinpane doctor
    ```
 
-Link the command, don't copy it: it must stay inside `Pinpane.app` so macOS gives the permissions to Pinpane. Building from source: [CONTRIBUTING.md](CONTRIBUTING.md).
+Link the command, don't copy it: it must stay inside `Pinpane.app` so macOS gives the permissions to Pinpane. After an update, macOS may ask for the permissions again ([how to reset them](docs/troubleshooting.md#permission-missing-exit-code-3)). Building from source: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Quick start
+
+**From the menu bar:** click the pin icon, choose **Pick a Window…**, then click any window.
+
+<img src="docs/images/menubar.png" width="320" alt="Pinpane's menu bar menu">
+
+**From the terminal:**
 
 ```bash
 pinpane                  # a menu: float a window, a video or a region, manage floating ones
@@ -45,16 +54,19 @@ pinpane open --pick      # click any window to float it
 pinpane open safari      # or name it
 ```
 
+<img src="docs/images/terminal-menu.png" width="480" alt="The pinpane terminal menu">
+
 Drag the floating window anywhere; it snaps to screen edges. **Right-click** it for opacity, fade, bubble and close. **Double-click** it to jump to the source window. **⌃⌥⌘X** closes all of them.
 
 The first run asks for **Screen Recording** permission. Without it, `--pick` still works.
 
 ## Learn more
 
-- [User guide](docs/guide.md): every command, the floating window, video, regions, hotkeys, settings, restore.
+- [User guide](docs/guide.md): a step-by-step tutorial, then every command, the floating window, video, regions, hotkeys, settings, restore.
 - [Troubleshooting](docs/troubleshooting.md): permissions, frozen or blank browser windows, the background process.
 - [Compatibility](docs/compatibility.md): what was tested on which macOS versions and apps.
-- [Contributing](CONTRIBUTING.md) and [development notes](docs/development.md).
+- [Contributing](CONTRIBUTING.md), [development notes](docs/development.md) and [changelog](CHANGELOG.md).
+- [Security](SECURITY.md): what Pinpane can access, and how to report a vulnerability.
 
 ## Known limitations
 

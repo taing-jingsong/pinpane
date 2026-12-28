@@ -39,7 +39,8 @@ Or run `pinpane` on its own for a menu: float a window, a video or a region, or 
 floating ones.
 
 <img src="images/terminal-menu.png" width="480" alt="The pinpane terminal menu">
- `pinpane <command> --help` lists every option.
+
+`pinpane <command> --help` lists every option.
 
 ## 3. Shaping the floating window
 
@@ -82,8 +83,6 @@ shows a play/pause bar when the pointer is over it.
 
 One-time setup in the browser: **View → Developer → Allow JavaScript from Apple Events**.
 
-<img src="images/video.png" width="720" alt="The browser's Picture in Picture window (left) and Pinpane's floating copy of it (right)">
-
 Control it from anywhere:
 
 ```bash
@@ -107,9 +106,10 @@ another display.
 ## 7. The menu bar and hotkeys
 
 Open `Pinpane.app` like any other app, or run any `pinpane` command that needs it, to start Pinpane.
-It has no window or Dock icon of its own. While Pinpane runs, a pin icon in the menu bar lists the floating windows (each with the same menu
-as its right-click) and offers Pick a Window…, Float a Region…, Float Window, Float Video, a
-Status submenu (permissions, browsers), Close All Floating Windows and Quit Pinpane.
+It has no window or Dock icon of its own. While Pinpane runs, a pin icon in the menu bar lists the
+floating windows (each with the same menu as its right-click) and offers Pick a Window…, Float a
+Region…, Float Window, Float Video, a Status submenu (permissions, browsers), Close All Floating
+Windows and Quit Pinpane.
 
 <img src="images/menubar.png" width="320" alt="Pinpane's menu bar menu">
 

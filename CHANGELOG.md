@@ -6,12 +6,20 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-28
+
 ### Added
 
 - CI: fmt, clippy and tests on GitHub Actions (macOS) for every push to main and every pull request.
 - Docs: a shorter README, a user guide (`docs/guide.md`), troubleshooting (`docs/troubleshooting.md`)
   and `CONTRIBUTING.md`.
 - Debug builds started with `PINPANE_SCREENSHOTS=1` show floating windows in screenshots, for the docs.
+- `SECURITY.md`, issue and pull request templates.
+
+### Changed
+
+- The release zip is ad-hoc signed and no longer contains personal details. macOS asks for the
+  permissions again after updating.
 
 ### Fixed
 
@@ -267,7 +275,8 @@ First preview release: float a live view of any window on macOS 14+.
 - `pinpane open` runs until the floating window is closed; Ctrl-C does not close it.
 - Command output appears when the command finishes.
 
-[Unreleased]: https://github.com/taing-jingsong/pinpane/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/taing-jingsong/pinpane/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/taing-jingsong/pinpane/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/taing-jingsong/pinpane/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/taing-jingsong/pinpane/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/taing-jingsong/pinpane/compare/v0.8.0...v0.9.0

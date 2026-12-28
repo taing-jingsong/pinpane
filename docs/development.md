@@ -82,9 +82,12 @@ Open a new terminal (or `exec zsh`). Re-run the first line after commands or opt
 3 MB instead of 13) and zips it to `target/Pinpane-<version>.zip` with `ditto`, which keeps the
 signature intact. Bump `VERSION` in the script with the crates' version.
 
-The zip is signed with your development certificate but not notarized (that needs a paid Apple
-Developer ID), so Gatekeeper rejects a downloaded copy until the user allows it; the README's
-"Install (download)" says how.
+For a zip to publish, use `PINPANE_SIGN_IDENTITY=- scripts/bundle-macos.sh --release`: ad-hoc signed,
+because an Apple Development certificate shows your email address to everyone who downloads the app.
+The cost: macOS forgets the app's permissions on every update.
+
+The zip is not notarized (that needs a paid Apple Developer ID), so Gatekeeper rejects a downloaded
+copy until the user allows it; the README's "Install" says how.
 
 ## Screenshots for the docs
 
