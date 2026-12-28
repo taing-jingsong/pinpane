@@ -46,7 +46,7 @@ Why a window ended is one of:
 |---|---|
 | `stream stopped: <domain> <code>` | ScreenCaptureKit ended the capture; codes are in Apple's `SCStreamError` |
 | `watchdog: macOS no longer lists the window` | The source window is gone |
-| `watchdog: its app no longer has the window` | Closed, though macOS still lists it for up to ~30 s |
+| `watchdog: its app closed the window` | Closed, though macOS may still list it |
 | `bubble could not resume: …`, `bubble failed: …` | The capture didn't restart or pause |
 
 ## Saved settings

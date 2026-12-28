@@ -335,3 +335,85 @@ source; minimize and resize by AppleScript.
 3. Fullscreen = the window resized onto its own desktop; both parts measured above. Not run
    for real because entering fullscreen by script switches the user's screen to that desktop.
 4. `pinpane debug ax <ID> has` prints what the closed-window check sees.
+
+## E14: what closes a floating window (in progress)
+
+Environment: MacBook Pro (M1 Pro), macOS 26.5.2, built-in display, on power, 2026-12-28; dev build of step 4.
+Sources: a small AppKit test app, plus TextEdit where named. Capture type: window. Codes are from
+`com.apple.ScreenCaptureKit.SCStreamErrorDomain`.
+
+| Event | Expected | Result | Tries |
+|---|---|---|---|
+| Minimized 8 s, then restored | Stays | ✅ stays | 3 of 3 |
+| Fullscreen and back | Stays | ✅ stays | 3 of 3 |
+| 10 minutes of static content | Stays | ✅ stays | 1 of 1 |
+| App quit | Ends | ✅ ends, `-3815` | 3 of 3 |
+| App killed with five windows floating | All end | ✅ all end, `-3815`; commands answered within 50 ms | 3 of 3 |
+| One of several windows closed | Ends | ✅ ends after about 3 s (watchdog). One other try had not ended after 5 s; one TextEdit window ended with `-3815` while the app ran on | 5 of 6 within 5 s |
+| App's **last** window closed, app still running | Ends | ❌ stays, frozen: test app over 85 s (once), 50 s and 40 s (three each); TextEdit over 15 s, the longest watched | 10 of 10 |
+| Source window moved for 8 s, floating as a bubble | Stays | ❌ closed (watchdog); the same move with a normal floating window: stays, 3 of 3 | 2 of 2 |
+| Screen locked | Stays | ❌ window closed 1 s later (watchdog), its source still open; bubble not tested (already closed), picked window, region and video stayed | 1 of 1 |
+| Lid closed | Stays | ❌ picked window and video closed 3 s after the display turned off (watchdog; whether their sources stayed open wasn't checked); region stayed | 1 of 1 |
+| macOS restarted `replayd`, its capture service (idle memory cleanup) | Stays | ❌ region ended, `-3805`; `replayd` was back within 0.1 s | 1 of 1 |
+| App hung 5 to 10 s, its window a bubble | Stays, Pinpane responsive | ⚠️ stays, but the main thread **stalls about 1.5 s out of every 2** | 3 of 3 |
+| App hung 6 s, its window minimized | Same | ⚠️ same stall | 1 of 1 |
+| App hung 10 s, its window visible | Same | ✅ stays, commands answered within 90 ms | 1 of 1 |
+
+**Not run yet:** sleep and lock again once the watchdog is fixed (once, five in a row, over a minute), scaling change, permission turned off,
+"Stop Sharing". **Not possible here:** unplugging a
+display (none connected).
+
+**Conclusions so far:**
+1. `-3805` ended a live region because macOS restarted its capture service: worth recovering in step 5.
+   For windows, `-3815` always meant the source was gone: it must end the session.
+2. The stall comes from `ax::has_window`, which the once-a-second check calls on the main thread when no frames
+   arrive. Fix: ask on the panel's Accessibility thread.
+3. A last window isn't noticed because `has_window` can't tell "no windows left" from "this app exposes none"
+   (Ghostty), and macOS keeps listing the window. Possible fix: trust an empty list if the app exposed the window before.
+
+4. The watchdog closes live windows. It compares the source's position in macOS's window list with the one its app
+   reports, and the two disagree while a window moves. Bubbles always take this path. Fixed, see below.
+
+### Follow-up: the watchdog fixed (2026-12-28)
+
+What Accessibility says about a window, by keeping its element (`probe` on the test app):
+
+| Source window | Element | In its app's `AXWindows` |
+|---|---|---|
+| Moving, minimized | valid | yes |
+| Background tab, or on another desktop | valid | **no** |
+| Closed, also the app's last | invalid (`-25202`) | no |
+| App hung or quit | no answer (`-25204`) | no answer |
+| Any, while the screen is locked or its display off | **invalid**, valid again after | the entries don't match |
+
+The old check looked for the window in `AXWindows` by its frame, so moving it, leaving its desktop or locking could
+count as closing. Pinpane now keeps the element and asks it, on the panel's Accessibility thread, and decides nothing
+while `loginwindow` is the frontmost app. With that build:
+
+| Event | Result | Tries |
+|---|---|---|
+| Source moved for 8 s, as a bubble | ✅ stays | 4 of 4 |
+| App's last window closed | ✅ ends within 5 s | 3 of 3 |
+| App hung 5 s: bubble / minimized | ✅ stays, commands answered within 100 ms | 3 of 3 / 1 of 1 |
+| Display off 5 s, in a row: window, bubble, window on another desktop | ✅ stay | 5 of 5 |
+| Display off: region | ❌ ends with `-3815` (its display is gone as a source) | 2 of 2 |
+| Scaling 1800×1169 to 960×600 and back: window, bubble, another desktop, region | ✅ stay | 3 of 3 |
+| Tabs merged, switched, one closed; minimized; fullscreen; quit | ✅ as expected | 1 of 1 |
+
+So step 5 has two cases, both for live sources: `-3805` for any capture, and `-3815` **for regions only**.
+Not checked: whether the picture moves again after waking (the floating window can't be captured by script), a
+real sleep, a lock of over a minute, and the lid.
+
+**Baseline** (release build, sources redrawing 30 times a second, 10 s samples; CPU is of one core):
+
+| State | CPU | Memory footprint |
+|---|---|---|
+| Idle, just started | 0.0% | 11 MB |
+| 1 window | 2.2% | 17 MB |
+| 5 windows | 11.6% | 19 MB |
+| 10 windows | 20.2% | 22 MB |
+| 10 closed again | 0.0% | 35 MB |
+| 5 bubbles | 1.0% | 35 MB |
+| After 25 / 50 open and close cycles | 0.1% (after 50) | 32 / 32 MB |
+
+Memory doesn't grow with repeated use; nothing here needs optimizing.

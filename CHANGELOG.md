@@ -30,6 +30,10 @@ All notable changes to Pinpane are listed here. The format follows
   display is missing. It could show a different display.
 - The background process serves at most 32 connections at once and drops a client that doesn't send its
   request within 5 seconds, so a stuck script can't pile up work in it.
+- Floating windows no longer close when the screen locks or the display turns off, and moving a window no longer
+  closes its bubble. Floating screen regions still end when the display turns off.
+- A floating window now ends when the last window of a running app closes. It stayed open, frozen.
+- Pinpane no longer freezes for moments while the app behind a bubble or a minimized window hangs.
 
 ## [0.10.1] - 2026-12-28
 
