@@ -25,7 +25,7 @@ use objc2_foundation::{
 use objc2_quartz_core::kCAGravityResizeAspect;
 
 use super::{ax, capture};
-use crate::{Error, Rect, WindowId, WindowInfo};
+use crate::{Display, Error, Rect, WindowId, WindowInfo};
 
 /// Runs on the main thread when a floating window ends: `None` when the user closed it,
 /// `Some(err)` when capture stopped (e.g. `Error::WindowClosed`). In the second case the window
@@ -519,6 +519,9 @@ impl Inner {
 pub struct Panel {
     /// The window shown, as it was when the panel opened.
     pub source: WindowInfo,
+    /// For a region (F26): the display it is on, as it was when the panel opened. The capture stays
+    /// with that display if it moves.
+    pub display: Option<Display>,
     inner: Rc<Inner>,
     observers: [Retained<ProtocolObject<dyn NSObjectProtocol>>; 2],
     /// Checks that the source window still exists.
@@ -818,6 +821,7 @@ fn region_info(r: Rect) -> WindowInfo {
         id: WindowId(0),
         title: format!("{:.0}×{:.0} at {:.0},{:.0}", r.width, r.height, r.x, r.y),
         app_name: "Screen region".into(),
+        bundle_id: None,
         process_id: 0,
         bounds: r,
     }
@@ -894,9 +898,12 @@ pub fn open_panel(
         let stopped = stopped.clone();
         DispatchQueue::main().exec_async(move || stopped(Some(err)));
     });
-    let capture = match what {
-        Source::Window(id) => capture::start(id, 30, Some(layer), Some(on_stop))?,
-        Source::Picked(p) => capture::start_picked(p, 30, Some(layer), Some(on_stop))?,
+    let (capture, display) = match what {
+        Source::Window(id) => (capture::start(id, 30, Some(layer), Some(on_stop))?, None),
+        Source::Picked(p) => (
+            capture::start_picked(p, 30, Some(layer), Some(on_stop))?,
+            None,
+        ),
         Source::Region(r) => capture::start_region(r, 30, Some(layer), Some(on_stop))?,
     };
     panel.orderFrontRegardless();
@@ -1017,6 +1024,7 @@ pub fn open_panel(
         .set(Box::new(move || Inner::toggle(&weak, false)));
     Ok(Panel {
         source,
+        display,
         inner,
         observers,
         watchdog,

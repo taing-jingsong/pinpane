@@ -705,6 +705,7 @@ fn save_sessions() {
             .map(|(&id, p)| {
                 let w = restore::Saved {
                     app: p.source.app_name.clone(),
+                    bundle_id: p.source.bundle_id.clone(),
                     title: p.source.title.clone(),
                     frame: p.frame(),
                     opacity: p.opacity(),
@@ -713,6 +714,7 @@ fn save_sessions() {
                     bubble: p.is_bubble(),
                     fade: p.is_fade(),
                     region: p.region(),
+                    display: p.display.clone(),
                 };
                 (id, w)
             })
@@ -765,12 +767,20 @@ fn restore_found(windows: &[WindowInfo], give_up: bool) {
     if !RESTORING.get() {
         return; // the user closed all windows meanwhile
     }
-    let mut taken: Vec<WindowId> =
-        SESSIONS.with_borrow(|s| s.values().map(|p| p.source.id).collect());
+    let displays = macos::displays().unwrap_or_else(|e| {
+        log(&format!("restore: {e}"));
+        vec![]
+    });
+    let mut taken: Vec<(WindowId, Option<Rect>)> =
+        SESSIONS.with_borrow(|s| s.values().map(|p| (p.source.id, p.crop())).collect());
+    let mut pending = PENDING.take();
+    // Exact titles first, so a guess for one entry can't take the window of another.
+    pending.sort_by_key(|saved| !restore::has_title(saved, windows));
     let mut left = vec![];
-    for saved in PENDING.take() {
+    for saved in pending {
         let what = match saved.region {
-            Some(r) => Ok(overlay::Source::Region(r)),
+            Some(r) => restore::find_region(r, saved.display.as_ref(), &displays)
+                .map(overlay::Source::Region),
             None => restore::find(&saved, windows, &taken).map(overlay::Source::Window),
         };
         let id = match &what {
@@ -780,7 +790,7 @@ fn restore_found(windows: &[WindowInfo], give_up: bool) {
         match what.map(|what| reopen(what, &saved)) {
             Ok(Ok(())) => {
                 log(&format!("restored {} — {}", saved.app, saved.title));
-                taken.extend(id);
+                taken.extend(id.map(|id| (id, saved.crop)));
             }
             Err(restore::NotFound::Missing) if give_up => {
                 log(&format!("not restored, no window: {}", saved.app));
@@ -795,6 +805,11 @@ fn restore_found(windows: &[WindowInfo], give_up: bool) {
 fn reopen(what: overlay::Source, saved: &restore::Saved) -> Result<(), Error> {
     let config = crate::config::load()?;
     let info = open(what, &config.window)?;
+    if saved.region.is_some() && saved.display.is_none() {
+        log("restored a region saved by an older version: its display is assumed");
+        // Not recorded, so the assumption doesn't become permanent.
+        SESSIONS.with_borrow_mut(|s| s.get_mut(&info.id).expect("just opened").display = None);
+    }
     // The window is open: a setting that no longer fits is logged, not retried (that would float
     // the window again).
     SESSIONS.with_borrow(|s| {

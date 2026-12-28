@@ -6,8 +6,14 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `pinpane list --json` and `sessions --json` include the app's `bundle_id`.
+
 ### Changed
 
+- Session restore no longer picks one of several windows with the same title: none is floated, and the entry
+  stays saved. Apps are matched by bundle ID when it is known.
 - Closing all floating windows (⌃⌥⌘X, the menu, `pinpane close --all`) also stops a restore still in
   progress. Windows it hadn't reopened yet stay saved for the next start.
 
@@ -17,6 +23,9 @@ All notable changes to Pinpane are listed here. The format follows
   permission is missing, or a window can't be told apart or floated: they stay saved for the next start.
 - A broken `sessions.json` is copied to `sessions.json.bak1` (then `.bak2`…) before a new list is saved. If
   it can't be read or copied, it is left untouched.
+- Two floating crops of one window both come back to it; the second could show another window of the app.
+- A restored screen region follows its display when displays are rearranged, and isn't floated while that
+  display is missing. It could show a different display.
 
 ## [0.10.1] - 2026-12-28
 

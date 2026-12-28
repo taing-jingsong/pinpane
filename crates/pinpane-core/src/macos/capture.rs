@@ -256,13 +256,14 @@ pub fn start_picked(
 }
 
 /// Starts capturing `region` of the screen (F26): points from the main display's top-left corner,
-/// inside one display. Pinpane's own windows never show (they are excluded from capture).
+/// inside one display, which is returned too (if macOS can identify it). Pinpane's own windows
+/// never show (they are excluded from capture).
 pub fn start_region(
     region: Rect,
     fps: u32,
     layer: Option<Retained<CALayer>>,
     on_stop: Option<OnStop>,
-) -> Result<Capture, Error> {
+) -> Result<(Capture, Option<crate::Display>), Error> {
     // Written so NaN fails too.
     if !(region.width >= 10.0 && region.height >= 10.0) {
         return Err(Error::Platform(
@@ -312,7 +313,7 @@ pub fn start_region(
         y: region.y - origin.y,
         ..region
     }))?;
-    Ok(capture)
+    Ok((capture, super::display(unsafe { display.displayID() })))
 }
 
 fn start_filter(

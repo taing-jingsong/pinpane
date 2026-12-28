@@ -24,7 +24,18 @@ pub struct WindowInfo {
     pub id: WindowId,
     pub title: String,
     pub app_name: String,
+    /// The app's bundle ID (macOS), if it has one.
+    #[serde(default)]
+    pub bundle_id: Option<String>,
     pub process_id: u32,
+    pub bounds: Rect,
+}
+
+/// A display, recognizable after a restart or a rearrangement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Display {
+    pub uuid: String,
+    /// In points from the main display's top-left corner.
     pub bounds: Rect,
 }
 
@@ -131,6 +142,7 @@ mod tests {
             id: WindowId(id),
             title: title.into(),
             app_name: app.into(),
+            bundle_id: None,
             process_id: 1,
             bounds,
         }
