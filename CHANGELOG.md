@@ -6,6 +6,18 @@ All notable changes to Pinpane are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Closing all floating windows (⌃⌥⌘X, the menu, `pinpane close --all`) also stops a restore still in
+  progress. Windows it hadn't reopened yet stay saved for the next start.
+
+### Fixed
+
+- Session restore no longer loses the saved windows when the config file is invalid, Screen Recording
+  permission is missing, or a window can't be told apart or floated: they stay saved for the next start.
+- A broken `sessions.json` is copied to `sessions.json.bak1` (then `.bak2`…) before a new list is saved. If
+  it can't be read or copied, it is left untouched.
+
 ## [0.10.1] - 2026-12-28
 
 ### Added

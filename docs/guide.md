@@ -159,6 +159,10 @@ With `restore = true` under `[general]`, the floating windows that were open whe
 yourself doesn't come back. Windows are matched by app and title, retried for 2 minutes while apps
 start; video windows aren't restored.
 
+A saved window that can't be reopened stays saved for the next start, unless its app had no windows during
+those 2 minutes. Closing all windows (⌃⌥⌘X) stops a restore still in progress. To forget all saved
+windows, start Pinpane once with `restore = false`.
+
 ## 10. Command reference
 
 | Command | Does |
