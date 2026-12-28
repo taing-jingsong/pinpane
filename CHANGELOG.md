@@ -14,6 +14,8 @@ All notable changes to Pinpane are listed here. The format follows
 
 - Session restore no longer picks one of several windows with the same title: none is floated, and the entry
   stays saved. Apps are matched by bundle ID when it is known.
+- The log says why a floating window ended by itself. It no longer contains window titles or search words, so
+  it is safer to post in a bug report.
 - Closing all floating windows (⌃⌥⌘X, the menu, `pinpane close --all`) also stops a restore still in
   progress. Windows it hadn't reopened yet stay saved for the next start.
 

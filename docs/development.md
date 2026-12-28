@@ -35,9 +35,19 @@ tccutil reset ScreenCapture dev.pinpane.app
 ## Background process log
 
 The background process writes `$TMPDIR/pinpane-daemon.log` (`pinpane doctor` prints the path):
-start and stop, every failed command with its request, a video window's first error of a kind,
-and panics. It starts afresh once it passes 1 MB. (`$TMPDIR/pinpane.log` is the bundle script's
+start and stop, every failed command (its name, not its arguments), why a floating window ended when you
+didn't close it, a video window's first error of a kind, and panics. Window titles and search words are left
+out, because people post the log in bug reports. It starts afresh once it passes 1 MB. (`$TMPDIR/pinpane.log` is the bundle script's
 `--run` output, emptied on each run.)
+
+Why a window ended is one of:
+
+| Log | Meaning |
+|---|---|
+| `stream stopped: <domain> <code>` | ScreenCaptureKit ended the capture; codes are in Apple's `SCStreamError` |
+| `watchdog: macOS no longer lists the window` | The source window is gone |
+| `watchdog: its app no longer has the window` | Closed, though macOS still lists it for up to ~30 s |
+| `bubble could not resume: …`, `bubble failed: …` | The capture didn't restart or pause |
 
 ## Saved settings
 
