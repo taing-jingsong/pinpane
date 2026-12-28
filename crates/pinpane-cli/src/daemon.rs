@@ -4,7 +4,7 @@
 //! accepts connections on the socket from `ipc::socket_path()`, one thread per connection.
 //! Sessions (floating windows) are only touched on the main thread, through `on_main`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -41,10 +41,12 @@ thread_local! {
     /// closed stays (at logout apps may quit before Pinpane); one the user closed goes.
     static SAVED: RefCell<BTreeMap<u32, restore::Saved>> = RefCell::default();
     static SOURCE_GONE: RefCell<BTreeSet<u32>> = RefCell::default();
-    /// Saved windows not found yet: looked for during the first 2 minutes.
+    /// Saved windows that aren't open; they stay in `sessions.json`.
     static PENDING: RefCell<Vec<restore::Saved>> = RefCell::default();
-    /// What `sessions.json` holds now.
-    static WRITTEN: RefCell<Option<Vec<restore::Saved>>> = const { RefCell::new(None) };
+    /// Whether the `PENDING` windows are being looked for (the first 2 minutes).
+    static RESTORING: Cell<bool> = const { Cell::new(false) };
+    /// `None` until the daemon has read `sessions.json`.
+    static STORE: RefCell<Option<restore::Store>> = const { RefCell::new(None) };
 }
 static NEXT_SESSION: AtomicU32 = AtomicU32::new(1);
 /// One line per hotkey from `hotkeys::register`, for `pinpane doctor`.
@@ -90,7 +92,9 @@ pub fn run() -> Result<(), Error> {
                 key: hotkeys::KEY_X,
                 modifiers: hotkeys::CONTROL | hotkeys::OPTION | hotkeys::CMD,
                 label: "⌃⌥⌘X close all floating windows:",
-                action: close_all,
+                action: || {
+                    close_all();
+                },
             },
             Hotkey {
                 key: hotkeys::KEY_F,
@@ -119,8 +123,15 @@ pub fn run() -> Result<(), Error> {
         ],
     );
     let _ = HOTKEY_STATUS.set(hotkey_status);
-    if crate::config::load().is_ok_and(|c| c.general.restore) {
-        PENDING.set(restore::load());
+    let restore = crate::config::load().map(|c| c.general.restore);
+    let start = restore::Store::open(restore::path(), restore);
+    for problem in &start.problems {
+        log(problem);
+    }
+    STORE.set(Some(start.store));
+    PENDING.set(start.pending);
+    if start.reopen {
+        RESTORING.set(true);
         std::thread::spawn(restore_pending);
     }
     let save = RcBlock::new(|_: NonNull<NSTimer>| save_sessions());
@@ -208,10 +219,12 @@ fn log(msg: &str) {
     );
 }
 
-/// Main thread.
-fn close_all() {
+/// Main thread. Also stops restoring, so no window appears afterwards; the saved windows not
+/// reopened yet stay in `sessions.json` for the next start. Returns how many it closed.
+fn close_all() -> usize {
+    RESTORING.set(false);
     let all = SESSIONS.with_borrow_mut(std::mem::take);
-    drop(all); // after the borrow: dropping closes the windows
+    all.len() // dropped after the borrow: dropping closes the windows
 }
 
 /// Main thread. Beeps if there is no window to float or it cannot be captured.
@@ -296,7 +309,9 @@ fn menu() -> Vec<Entry> {
     entries.extend([
         Entry::Separator,
         Entry::Submenu("Status".into(), status),
-        Entry::action("Close All Floating Windows   ⌃⌥⌘X", close_all),
+        Entry::action("Close All Floating Windows   ⌃⌥⌘X", || {
+            close_all();
+        }),
         Entry::action("Quit Pinpane", quit),
     ]);
     entries
@@ -616,15 +631,12 @@ fn handle(command: Command) -> Result<Value, Error> {
         }),
         Command::Close { id } => {
             let closed = on_main(move || {
-                // Take the panels out first: they close when dropped, after the borrow ends.
-                let closed = SESSIONS.with_borrow_mut(|s| match id {
-                    None => Ok(std::mem::take(s)),
-                    Some(id) => s
-                        .remove(&id)
-                        .map(|p| BTreeMap::from([(id, p)]))
-                        .ok_or(Error::SessionNotFound(id)),
-                });
-                closed.map(|c| c.len())
+                let Some(id) = id else {
+                    return Ok(close_all());
+                };
+                // Taken out first: the panel closes when dropped, after the borrow ends.
+                let panel = SESSIONS.with_borrow_mut(|s| s.remove(&id));
+                panel.map(|_| 1).ok_or(Error::SessionNotFound(id))
             })?;
             Ok(json!({ "closed": closed }))
         }
@@ -710,53 +722,68 @@ fn save_sessions() {
         let gone = SOURCE_GONE.with_borrow(|g| g.clone());
         PENDING.with_borrow(|pending| restore::merge(saved, open, &gone, pending))
     });
-    if WRITTEN.with_borrow(|w| w.as_ref() != Some(&list)) {
-        match restore::save(&list) {
-            Ok(()) => WRITTEN.set(Some(list)),
-            Err(e) => log(&format!("cannot save {}: {e}", restore::path().display())),
-        }
+    let saved = STORE.with_borrow_mut(|s| s.as_mut().map_or(Ok(()), |s| s.save(list)));
+    if let Err(e) = saved {
+        log(&format!("cannot save {}: {e}", restore::path().display()));
     }
 }
 
-/// Reopens the saved windows. After login, apps start late: looks again every 5 s for 2 minutes.
+/// Reopens the saved windows. After login, apps start late: looks every 5 s for 2 minutes.
 fn restore_pending() {
-    for _ in 0..24 {
-        if on_main(|| PENDING.with_borrow(|p| p.is_empty())) {
-            return;
+    const LOOKS: u32 = 24;
+    let mut failed = false;
+    for look in 1..=LOOKS {
+        if on_main(|| !RESTORING.get() || PENDING.with_borrow(|p| p.is_empty())) {
+            break;
         }
-        if let Ok(windows) = macos::list_windows(true) {
-            on_main(move || restore_found(&windows));
+        match macos::list_windows(true) {
+            // An app is only surely without windows if every look worked.
+            Ok(windows) => on_main(move || restore_found(&windows, look == LOOKS && !failed)),
+            Err(e) => {
+                if !failed {
+                    log(&format!("restore: cannot list windows: {e}"));
+                }
+                failed = true;
+            }
         }
         std::thread::sleep(Duration::from_secs(5));
     }
     on_main(|| {
-        for s in PENDING.take() {
-            log(&format!(
-                "not restored (no matching window, or it couldn't be floated): {} — {}",
-                s.app, s.title
-            ));
+        RESTORING.set(false);
+        match PENDING.with_borrow(|p| p.len()) {
+            0 => {}
+            n => log(&format!(
+                "restore: {n} saved windows not reopened, kept for the next start"
+            )),
         }
     });
 }
 
-/// Main thread: reopens the pending windows found in `windows`.
-fn restore_found(windows: &[WindowInfo]) {
+/// Main thread: reopens the pending windows found in `windows`. With `give_up`, forgets those
+/// whose app has no windows; ones that are unclear or failed to open stay pending.
+fn restore_found(windows: &[WindowInfo], give_up: bool) {
+    if !RESTORING.get() {
+        return; // the user closed all windows meanwhile
+    }
     let mut taken: Vec<WindowId> =
         SESSIONS.with_borrow(|s| s.values().map(|p| p.source.id).collect());
     let mut left = vec![];
     for saved in PENDING.take() {
         let what = match saved.region {
-            Some(r) => Some(overlay::Source::Region(r)),
+            Some(r) => Ok(overlay::Source::Region(r)),
             None => restore::find(&saved, windows, &taken).map(overlay::Source::Window),
         };
         let id = match &what {
-            Some(overlay::Source::Window(id)) => Some(*id),
+            Ok(overlay::Source::Window(id)) => Some(*id),
             _ => None,
         };
         match what.map(|what| reopen(what, &saved)) {
-            Some(Ok(())) => {
+            Ok(Ok(())) => {
                 log(&format!("restored {} — {}", saved.app, saved.title));
                 taken.extend(id);
+            }
+            Err(restore::NotFound::Missing) if give_up => {
+                log(&format!("not restored, no window: {}", saved.app));
             }
             _ => left.push(saved),
         }

@@ -89,4 +89,12 @@ It's probably in click-through mode, so the mouse goes to the window behind it. 
 Opening fails with the file's path and line. Run `pinpane config` to see the valid keys and values,
 or delete `~/Library/Application Support/Pinpane/config.toml` to go back to the defaults.
 
+## My floating windows didn't come back
+
+Restore needs `restore = true` under `[general]`, a valid config file and Screen Recording permission. The
+log (`pinpane doctor` prints its path) says what was missing. Fix it, then run `pinpane stop` and
+`pinpane start`: the saved windows are kept meanwhile.
+
+A broken list is copied to `sessions.json.bak1` (then `.bak2`…) in `~/Library/Application Support/Pinpane`.
+
 Still stuck? Open an issue with the output of `pinpane doctor` and the end of the log.
