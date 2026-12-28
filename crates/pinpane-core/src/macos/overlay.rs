@@ -3,7 +3,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use objc2_app_kit::{
     NSEventType, NSFloatingWindowLevel, NSFont, NSImage, NSImageView, NSPanel, NSResponder,
     NSRunningApplication, NSScreen, NSTextField, NSView, NSWindow, NSWindowCollectionBehavior,
     NSWindowDidMoveNotification, NSWindowSharingType, NSWindowStyleMask,
-    NSWindowWillCloseNotification,
+    NSWindowWillCloseNotification, NSWorkspace,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -236,6 +236,8 @@ enum AxMsg {
     Delta(f64),
     /// Press the button at (u, v) of the picture.
     Press { u: f64, v: f64, crop: Option<Rect> },
+    /// Get the source window's handle; if no frames arrive, see whether the window closed.
+    Check { quiet: bool },
 }
 
 /// The source window now, the point at (u, v) of the picture as fractions of the window's size,
@@ -274,11 +276,13 @@ fn scroll_target(
     Some((target, c.width / view_width))
 }
 
-/// Starts the scroll thread; it ends when the sender is dropped.
-fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
+/// Starts the thread for Accessibility calls, which block while the app hangs; it ends when the
+/// sender is dropped. Keeps `closed` up to date.
+fn ax_thread(source: WindowInfo, closed: Arc<AtomicBool>) -> mpsc::Sender<AxMsg> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut target: Option<(ax::ScrollTarget, f64)> = None;
+        let mut handle: Option<ax::WindowHandle> = None;
         let apply = |target: &mut Option<(ax::ScrollTarget, f64)>, dy: f64| {
             if let Some((t, scale)) = target
                 && dy != 0.0
@@ -289,6 +293,7 @@ fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
         while let Ok(first) = rx.recv() {
             // Everything that piled up while the app was slow becomes one call.
             let mut dy = 0.0;
+            let mut check = None;
             for msg in std::iter::once(first).chain(rx.try_iter()) {
                 match msg {
                     AxMsg::Start {
@@ -301,6 +306,7 @@ fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
                         target = scroll_target(&source, u, v, crop, view_width);
                     }
                     AxMsg::Delta(d) => dy += d,
+                    AxMsg::Check { quiet } => check = Some(quiet),
                     AxMsg::Press { u, v, crop } => {
                         let pressed = source_point(&source, u, v, crop)
                             .and_then(|(w, fx, fy, _)| ax::press(&w, fx, fy));
@@ -313,9 +319,26 @@ fn ax_thread(source: WindowInfo) -> mpsc::Sender<AxMsg> {
                 }
             }
             apply(&mut target, dy);
+            if let Some(quiet) = check {
+                if handle.is_none() {
+                    handle = super::refreshed(&source)
+                        .ok()
+                        .and_then(|w| ax::WindowHandle::find(&w));
+                }
+                let gone = quiet && handle.as_ref().is_some_and(|h| h.closed());
+                closed.store(gone, Ordering::Relaxed);
+            }
         }
     });
     tx
+}
+
+/// Whether the screen is locked, or its display off.
+fn screen_locked() -> bool {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .and_then(|app| app.bundleIdentifier())
+        .is_some_and(|id| id.to_string() == "com.apple.loginwindow")
 }
 
 /// Bubble size, in points.
@@ -334,6 +357,8 @@ struct Inner {
     /// When the last scroll event came, to tell gestures apart.
     last_scroll: Cell<Option<Instant>>,
     ax_worker: mpsc::Sender<AxMsg>,
+    /// Set by the Accessibility thread.
+    source_closed: Arc<AtomicBool>,
     source: WindowInfo,
     /// Capture callbacks counted at the last watchdog check.
     callbacks: Cell<u64>,
@@ -447,24 +472,24 @@ impl Inner {
         // A live window delivers ~30 callbacks a second even when idle or on another desktop;
         // closed and minimized windows deliver none, and a bubble's capture is paused.
         let calls = self.capture.stats.callbacks.load(Ordering::Relaxed);
-        if calls != self.callbacks.replace(calls) && !self.bubbled.get() {
+        let quiet = calls == self.callbacks.replace(calls) || self.bubbled.get();
+        // Locked or display off: no frames, and macOS calls every app's windows invalid (spike E14).
+        if quiet && screen_locked() {
+            self.source_closed.store(false, Ordering::Relaxed);
             return None;
         }
-        match super::window_bounds(self.source.id) {
-            Ok(None) => Some("macOS no longer lists the window"),
-            // Never drew (a background tab): the app can't tell it from a closed window either.
-            Ok(Some(_)) if self.capture.stats.frames.load(Ordering::Relaxed) == 0 => None,
-            // Listed: minimized, or closed in the last ~30 s. Only the app can tell.
-            Ok(Some(bounds)) => {
-                let window = WindowInfo {
-                    bounds,
-                    ..self.source.clone()
-                };
-                (ax::has_window(&window) == Some(false))
-                    .then_some("its app no longer has the window")
-            }
-            Err(_) => None,
+        // Never drew (a background tab): the handle could be the front tab's.
+        if self.capture.stats.frames.load(Ordering::Relaxed) > 0 {
+            let _ = self.ax_worker.send(AxMsg::Check { quiet });
         }
+        if !quiet {
+            return None;
+        }
+        if self.source_closed.load(Ordering::Relaxed) {
+            return Some("its app closed the window");
+        }
+        matches!(super::window_bounds(self.source.id), Ok(None))
+            .then_some("macOS no longer lists the window")
     }
 
     /// Scrolls the source's scroll area under the pointer (F12, native apps only).
@@ -940,6 +965,7 @@ pub fn open_panel(
             ),
         ]
     };
+    let source_closed = Arc::new(AtomicBool::new(false));
     let inner = Rc::new(Inner {
         panel,
         bubble,
@@ -949,7 +975,8 @@ pub fn open_panel(
         crop: Cell::new(None),
         size: Cell::new((source.bounds.width, source.bounds.height)),
         last_scroll: Cell::new(None),
-        ax_worker: ax_thread(source.clone()),
+        ax_worker: ax_thread(source.clone(), source_closed.clone()),
+        source_closed,
         source: source.clone(),
         callbacks: Cell::new(0),
         gone: Cell::new(0),
@@ -964,7 +991,7 @@ pub fn open_panel(
         let Some(inner) = weak.upgrade() else {
             return;
         };
-        // Twice in a row: mid-animation (minimizing) the window's frame matches nothing.
+        // Twice in a row: closing a live window is worse than a second's delay.
         let why = inner.source_gone();
         let gone = why.map_or(0, |_| inner.gone.get() + 1);
         inner.gone.set(gone);

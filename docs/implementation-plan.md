@@ -6,7 +6,7 @@ one reviewable change, approved before the next.
 
 **Status (2026-12-28):** steps 1, 6, 2 and 3 are done, and all but 6 were also tried in the running app (macOS
 26.5.2), except a start without Screen Recording permission and a real second display. Step 4: the
-logging is implemented, spike E14 is partly run (`docs/feasibility.md`). Everything else: not started. Order: 1, 6, 2, 3, 4, 5, 7.
+logging is implemented, spike E14 is partly run (`docs/feasibility.md`), and the watchdog bugs it found are fixed. Everything else: not started. Order: 1, 6, 2, 3, 4, 5, 7.
 
 ## Findings
 

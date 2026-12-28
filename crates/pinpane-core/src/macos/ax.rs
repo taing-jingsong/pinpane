@@ -9,7 +9,7 @@ use objc2_core_foundation::{
     CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CGPoint, CGSize,
 };
 
-use crate::{Error, WindowInfo};
+use crate::{Error, Rect, WindowInfo};
 
 type AXError = i32;
 /// `kAXValueCGPointType`, `kAXValueCGSizeType`.
@@ -194,12 +194,13 @@ fn find_window(app: &CFType, window: &WindowInfo) -> Option<CFRetained<CFType>> 
 fn find_window_once(app: &CFType, window: &WindowInfo) -> Option<CFRetained<CFType>> {
     let windows = attr(app, "AXWindows")?.downcast::<CFArray>().ok()?;
     let windows = unsafe { windows.cast_unchecked::<CFType>() };
-    let b = window.bounds;
-    windows.iter().find(|w| {
-        let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
-        frame(w).is_some_and(|(p, s)| {
-            near(p.x, b.x) && near(p.y, b.y) && near(s.width, b.width) && near(s.height, b.height)
-        })
+    windows.iter().find(|w| fits(w, window.bounds))
+}
+
+fn fits(w: &CFType, b: Rect) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
+    frame(w).is_some_and(|(p, s)| {
+        near(p.x, b.x) && near(p.y, b.y) && near(s.width, b.width) && near(s.height, b.height)
     })
 }
 
@@ -210,21 +211,49 @@ fn check(err: AXError, what: &str) -> Result<(), Error> {
     }
 }
 
-/// Whether the window's app still has it, minimized or not; `None` without Accessibility
-/// permission (never asks). Tells a closed window from a minimized one, which the window server
-/// can't.
-pub fn has_window(window: &WindowInfo) -> Option<bool> {
-    if !super::input::post_access(false) {
-        return None;
+/// kAXErrorInvalidUIElement: the window is gone. A hung app gives another error.
+const INVALID: AXError = -25202;
+
+/// The app's own handle to one window. It outlives moving, minimizing and becoming a background
+/// tab, but not closing: the window server can't tell those apart (spike E14).
+pub struct WindowHandle(CFRetained<CFType>);
+
+impl WindowHandle {
+    /// `None` without Accessibility permission (never asks), or if no single window fits. Blocks
+    /// while the app hangs, so never call it on the main thread. `window` must have been drawn: a
+    /// background tab has the same frame as the tab in front of it.
+    pub fn find(window: &WindowInfo) -> Option<Self> {
+        if !super::input::post_access(false) {
+            return None;
+        }
+        let app = owned(unsafe { AXUIElementCreateApplication(window.process_id as i32) })?;
+        let windows = attr(&app, "AXWindows")?.downcast::<CFArray>().ok()?;
+        let windows = unsafe { windows.cast_unchecked::<CFType>() };
+        let fitting: Vec<_> = windows
+            .iter()
+            .filter(|w| fits(w, window.bounds))
+            .map(|w| (text(&w, "AXTitle"), w))
+            .collect();
+        only(fitting, &window.title).map(Self)
     }
-    let app = owned(unsafe { AXUIElementCreateApplication(window.process_id as i32) })?;
-    // Some apps expose no windows at all (Ghostty): then it can't tell. This also covers an app's
-    // last window closing.
-    let windows = attr(&app, "AXWindows")?.downcast::<CFArray>().ok()?;
-    if windows.count() == 0 {
-        return None;
+
+    /// Whether the window closed; wrongly true while the screen is locked. Blocks while the app hangs.
+    pub fn closed(&self) -> bool {
+        let mut out = std::ptr::null_mut();
+        let role = CFString::from_static_str("AXRole");
+        let err = unsafe { AXUIElementCopyAttributeValue(&self.0, &role, &mut out) };
+        drop(owned(out));
+        err == INVALID
     }
-    Some(find_window(&app, window).is_some())
+}
+
+/// The only candidate, or the only one with this title.
+fn only<T>(mut candidates: Vec<(String, T)>, title: &str) -> Option<T> {
+    if candidates.len() > 1 {
+        candidates.retain(|(t, _)| t == title);
+    }
+    let found = candidates.pop()?;
+    candidates.is_empty().then_some(found.1)
 }
 
 /// Brings `window` to the front and makes its app active, switching desktops if needed (F12).
@@ -369,5 +398,24 @@ pub fn run(window: &WindowInfo, action: Ax) -> Result<String, Error> {
                 target.value
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::only;
+
+    #[test]
+    fn a_handle_is_never_a_guess() {
+        let w = |titles: &[&str]| -> Vec<(String, usize)> {
+            titles.iter().map(|t| t.to_string()).zip(0..).collect()
+        };
+        assert_eq!(only(w(&[]), "a"), None);
+        // Alone in its place: titles change, so a different one is fine.
+        assert_eq!(only(w(&["b"]), "a"), Some(0));
+        // Two maximized windows.
+        assert_eq!(only(w(&["b", "a"]), "a"), Some(1));
+        assert_eq!(only(w(&["a", "a"]), "a"), None);
+        assert_eq!(only(w(&["b", "c"]), "a"), None);
     }
 }

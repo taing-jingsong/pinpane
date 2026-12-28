@@ -365,14 +365,44 @@ display (none connected).
 
 **Conclusions so far:**
 1. `-3805` ended a live region because macOS restarted its capture service: worth recovering in step 5.
-   `-3815` always meant the source was gone: it must end the session.
+   For windows, `-3815` always meant the source was gone: it must end the session.
 2. The stall comes from `ax::has_window`, which the once-a-second check calls on the main thread when no frames
    arrive. Fix: ask on the panel's Accessibility thread.
 3. A last window isn't noticed because `has_window` can't tell "no windows left" from "this app exposes none"
    (Ghostty), and macOS keeps listing the window. Possible fix: trust an empty list if the app exposed the window before.
 
 4. The watchdog closes live windows. It compares the source's position in macOS's window list with the one its app
-   reports, and the two disagree while a window moves. Bubbles always take this path. The cause during a lock isn't known yet.
+   reports, and the two disagree while a window moves. Bubbles always take this path. Fixed, see below.
+
+### Follow-up: the watchdog fixed (2026-12-28)
+
+What Accessibility says about a window, by keeping its element (`probe` on the test app):
+
+| Source window | Element | In its app's `AXWindows` |
+|---|---|---|
+| Moving, minimized | valid | yes |
+| Background tab, or on another desktop | valid | **no** |
+| Closed, also the app's last | invalid (`-25202`) | no |
+| App hung or quit | no answer (`-25204`) | no answer |
+| Any, while the screen is locked or its display off | **invalid**, valid again after | the entries don't match |
+
+The old check looked for the window in `AXWindows` by its frame, so moving it, leaving its desktop or locking could
+count as closing. Pinpane now keeps the element and asks it, on the panel's Accessibility thread, and decides nothing
+while `loginwindow` is the frontmost app. With that build:
+
+| Event | Result | Tries |
+|---|---|---|
+| Source moved for 8 s, as a bubble | ✅ stays | 4 of 4 |
+| App's last window closed | ✅ ends within 5 s | 3 of 3 |
+| App hung 5 s: bubble / minimized | ✅ stays, commands answered within 100 ms | 3 of 3 / 1 of 1 |
+| Display off 5 s, in a row: window, bubble, window on another desktop | ✅ stay | 5 of 5 |
+| Display off: region | ❌ ends with `-3815` (its display is gone as a source) | 2 of 2 |
+| Scaling 1800×1169 to 960×600 and back: window, bubble, another desktop, region | ✅ stay | 3 of 3 |
+| Tabs merged, switched, one closed; minimized; fullscreen; quit | ✅ as expected | 1 of 1 |
+
+So step 5 has two cases, both for live sources: `-3805` for any capture, and `-3815` **for regions only**.
+Not checked: whether the picture moves again after waking (the floating window can't be captured by script), a
+real sleep, a lock of over a minute, and the lid.
 
 **Baseline** (release build, sources redrawing 30 times a second, 10 s samples; CPU is of one core):
 

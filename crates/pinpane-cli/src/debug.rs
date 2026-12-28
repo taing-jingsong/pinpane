@@ -107,7 +107,8 @@ pub fn ax(id: u64, action: &str, fx: f64, fy: f64) -> Result<(), pinpane_core::E
         let bounds = pinpane_core::macos::window_bounds(window.id)?;
         println!("window server bounds: {bounds:?}");
         window.bounds = bounds.unwrap_or(window.bounds);
-        println!("app has the window: {:?}", ax::has_window(&window));
+        let closed = ax::WindowHandle::find(&window).map(|h| h.closed());
+        println!("closed, by the app's handle (None: no handle): {closed:?}");
         return Ok(());
     }
     let action = match action {
