@@ -13,6 +13,11 @@ All notable changes to Pinpane are listed here. The format follows
   and `CONTRIBUTING.md`.
 - Debug builds started with `PINPANE_SCREENSHOTS=1` show floating windows in screenshots, for the docs.
 
+### Fixed
+
+- Opening `Pinpane.app` from Finder, Spotlight or Login Items starts Pinpane and shows its menu bar
+  icon. Before, it quit at once without showing anything.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added

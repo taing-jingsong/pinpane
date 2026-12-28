@@ -106,7 +106,8 @@ another display.
 
 ## 7. The menu bar and hotkeys
 
-While Pinpane runs, a pin icon in the menu bar lists the floating windows (each with the same menu
+Open `Pinpane.app` like any other app, or run any `pinpane` command that needs it, to start Pinpane.
+It has no window or Dock icon of its own. While Pinpane runs, a pin icon in the menu bar lists the floating windows (each with the same menu
 as its right-click) and offers Pick a Window…, Float a Region…, Float Window, Float Video, a
 Status submenu (permissions, browsers), Close All Floating Windows and Quit Pinpane.
 

@@ -301,6 +301,11 @@ fn main() -> ExitCode {
         Some(command) => command,
         #[cfg(target_os = "macos")]
         None if tui::interactive() => return finish(tui::run()),
+        // Opened from Finder, Spotlight or Login Items (launchd is the parent): show the menu bar icon.
+        #[cfg(target_os = "macos")]
+        None if std::os::unix::process::parent_id() == 1 && ipc::bundle_path().is_some() => {
+            Command::Daemon
+        }
         // As before the menu existed: scripts get the help text and exit code 2.
         None => {
             eprint!("{}", <Cli as clap::CommandFactory>::command().render_help());
